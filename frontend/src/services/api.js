@@ -19,6 +19,9 @@ const json = (value) => ({ headers: { 'Content-Type': 'application/json' }, body
 export const apiLogin = (email, password) => request('/api/auth/login', { method: 'POST', ...json({ email, password }) })
 export const apiAdminLogin = (token) => request('/api/auth/admin-login', { method: 'POST', ...json({ token }) })
 export const apiRegister = (name, email, password, department) => request('/api/auth/register', { method: 'POST', ...json({ name, email, password, department }) })
+export const submitFacultyAccountRequest = (details) => request('/api/auth/faculty-requests', { method: 'POST', ...json(details) })
+export const fetchFacultyAccountRequests = () => request('/api/admin/faculty-requests')
+export const decideFacultyAccountRequest = (id, decision) => request(`/api/admin/faculty-requests/${encodeURIComponent(id)}/${decision}`, { method: 'POST' })
 export const fetchCurrentUser = () => request('/api/auth/me')
 export const revokeSession = () => request('/api/auth/logout', { method: 'POST' })
 
@@ -39,6 +42,16 @@ function normalizeProject(project) {
 }
 export async function uploadProjectReport(formData) { return request('/api/projects/upload', { method: 'POST', body: formData }) }
 export async function fetchProjects() { return (await request('/api/projects')).map(normalizeProject) }
+export async function fetchProjectsWithSubmissionTypes() {
+  const projects = await fetchProjects()
+  return Promise.all(projects.map(async project => {
+    if (project.file_type || project.submission_type) return project
+    try {
+      const submissions = await fetchProjectSubmissions(project.id)
+      return { ...project, submission_type: submissions[0]?.submissionType || null }
+    } catch { return project }
+  }))
+}
 export function formatAiScore(project) {
   const score = project.aiEvaluation?.overallScore
   return score == null ? '—' : `${score}/${project.aiEvaluation.maximumMarks}`

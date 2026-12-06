@@ -4,7 +4,7 @@
 
 @layer base {
   body {
-    @apply bg-white text-navy-900;
+    @apply bg-[#F5F6FF] text-[#172554] antialiased;
   }
 }
 
@@ -16,27 +16,27 @@
     @apply bg-navy-900/80 backdrop-blur-xl border border-white/10 shadow-lg;
   }
   .btn-primary {
-    @apply bg-gradient-to-r from-accent-blue to-accent-purple text-white px-6 py-3 rounded-xl font-semibold
-    hover:shadow-lg hover:shadow-accent-purple/25 transition-all duration-300 hover:-translate-y-0.5;
+    @apply bg-gradient-to-r from-[#315BDB] to-[#7547E8] text-white px-6 py-3 rounded-xl font-semibold
+    hover:shadow-lg hover:shadow-indigo-300/40 transition-all duration-200 hover:-translate-y-0.5;
   }
   .btn-secondary {
     @apply bg-white text-navy-900 px-6 py-3 rounded-xl font-semibold border border-gray-200
     hover:border-accent-purple/30 hover:shadow-md transition-all duration-300;
   }
   .card {
-    @apply bg-white rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-all duration-300;
+    @apply bg-white rounded-2xl border border-[#E4E8FA] shadow-[0_8px_30px_rgba(16,27,73,0.045)] hover:shadow-[0_14px_36px_rgba(16,27,73,0.08)] transition-shadow duration-200;
   }
   .sidebar-link {
-    @apply flex items-center gap-3 px-4 py-3 rounded-xl text-gray-600 hover:bg-indigo-50 hover:text-indigo-600 transition-all duration-200 font-medium;
+    @apply flex items-center gap-3 px-4 py-3 rounded-xl text-slate-300 hover:bg-white/10 hover:text-white transition-all duration-200 font-medium;
   }
   .sidebar-link.active {
-    @apply bg-indigo-50 text-indigo-600 font-semibold;
+    @apply bg-gradient-to-r from-[#315BDB] to-[#7547E8] text-white font-semibold shadow-lg shadow-indigo-950/20;
   }
   .stat-card {
     @apply card p-6;
   }
   .input-field {
-    @apply w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 outline-none transition-all duration-200 bg-gray-50/50;
+    @apply w-full px-4 py-3 rounded-xl border border-[#E4E8FA] focus:border-[#315BDB] focus:ring-2 focus:ring-indigo-100 outline-none transition-all duration-200 bg-white;
   }
   .badge {
     @apply inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold;
@@ -54,6 +54,14 @@
     @apply badge bg-green-100 text-green-700;
   }
 }
+
+.app-shell { background: #F5F6FF; }
+.app-shell button, .app-shell a { -webkit-tap-highlight-color: transparent; }
+.app-shell button:focus-visible, .app-shell a:focus-visible, .app-shell input:focus-visible, .app-shell select:focus-visible { outline: 2px solid #7547E8; outline-offset: 2px; }
+.portal-table th { padding: .9rem 1.25rem; background: #F8F9FF; color: #64748B; text-align: left; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+.portal-table td { padding: 1rem 1.25rem; border-top: 1px solid #EEF0FA; font-size: .88rem; color: #172554; }
+.portal-table tr:hover td { background: #FBFBFF; }
+.portal-table { width: 100%; border-collapse: collapse; }
 
 @layer utilities {
   .text-gradient {

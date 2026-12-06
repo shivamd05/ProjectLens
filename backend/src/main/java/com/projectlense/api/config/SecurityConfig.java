@@ -26,7 +26,8 @@ public class SecurityConfig {
                     response.setStatus(HttpServletResponse.SC_UNAUTHORIZED); response.setContentType("application/json");
                     response.getOutputStream().write("{\"detail\":\"Authentication required\"}".getBytes(StandardCharsets.UTF_8));
                 }))
-                .authorizeHttpRequests(auth->auth.requestMatchers("/", "/api/auth/login", "/api/auth/register", "/api/auth/admin-login").permitAll()
+                .authorizeHttpRequests(auth->auth.requestMatchers("/", "/api/auth/login", "/api/auth/register", "/api/auth/admin-login", "/api/auth/faculty-requests").permitAll()
+                        .requestMatchers("/api/admin/faculty-requests/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/admin/student-allocations/**", "/api/admin/groups/**").hasRole("ADMIN")
                         .requestMatchers("/api/student/my-allocation").hasRole("STUDENT")

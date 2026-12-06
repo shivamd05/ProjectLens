@@ -35,7 +35,7 @@ export default function SubmitProject() {
   const [form, setForm] = useState({
     title: '',
     description: '',
-    department: '',
+    department: 'Computer Engineering',
     academicYear: '',
     facultyGuide: '',
   })
@@ -68,12 +68,10 @@ export default function SubmitProject() {
     catch (e) { setSimilarityError(e.message) } finally { setSimilarityBusy(false) }
   }
 
-  const handleFileChange = (e) => {
-    const file = e.target.files[0]
+  const acceptFile = (file) => {
     if (!file) return
     if (file.size > 100 * 1024 * 1024) {
       addToast('Files must be 100 MB or smaller.', 'error')
-      e.target.value = ''
       return
     }
 
@@ -90,6 +88,8 @@ export default function SubmitProject() {
     setSelectedFile(file)
     if (errors.file) setErrors(prev => ({ ...prev, file: null }))
   }
+  const handleFileChange = e => acceptFile(e.target.files?.[0])
+  const handleDrop = e => { e.preventDefault(); acceptFile(e.dataTransfer.files?.[0]) }
 
   const validate = () => {
     const errs = {}
@@ -316,7 +316,7 @@ export default function SubmitProject() {
                 </button>
               </div>
             ) : (
-              <label className={`flex flex-col items-center justify-center p-8 border-2 border-dashed rounded-2xl cursor-pointer transition hover:border-blue-400 hover:bg-blue-50/30 ${
+              <label onDragOver={e => e.preventDefault()} onDrop={handleDrop} className={`flex flex-col items-center justify-center p-8 border-2 border-dashed rounded-2xl cursor-pointer transition hover:border-blue-400 hover:bg-blue-50/30 ${
                 errors.file ? 'border-red-400 bg-red-50/20' : 'border-gray-300'
               }`}>
                 {uploadMode === 'zip' ? (
@@ -325,13 +325,14 @@ export default function SubmitProject() {
                   <Upload className="w-10 h-10 text-blue-500 mb-2" />
                 )}
                 <p className="text-sm font-bold text-navy-900">
-                  Click to select {uploadMode === 'zip' ? 'ZIP Archive (.zip)' : 'PDF Report (.pdf)'}
+                  Drop a file here or select {uploadMode === 'zip' ? 'ZIP Archive (.zip)' : 'PDF Report (.pdf)'}
                 </p>
                 <p className="text-xs text-gray-400 mt-1">
                   {uploadMode === 'zip' 
                     ? 'Pack your source code directory and report PDF into a single .zip' 
                     : 'Upload academic report, capstone draft, or IEEE conference paper'}
                 </p>
+                <p className="mt-2 text-xs font-medium text-[#64748B]">Maximum file size: 100 MB</p>
                 <input
                   type="file"
                   accept={uploadMode === 'zip' ? '.zip' : '.pdf'}
@@ -352,7 +353,7 @@ export default function SubmitProject() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full sm:w-auto bg-[#12161f] text-white px-8 py-3 rounded-xl text-sm font-semibold hover:bg-black transition flex items-center justify-center gap-2 shadow-sm disabled:opacity-70"
+              className="btn-primary w-full sm:w-auto flex items-center justify-center gap-2 text-sm disabled:opacity-70"
             >
               {loading ? (
                 <>
@@ -362,11 +363,12 @@ export default function SubmitProject() {
               ) : (
                 <>
                   <Sparkles className="w-4 h-4 text-blue-400" />
-                  <span>Execute {uploadMode.toUpperCase()} AI Evaluation</span>
+                  <span>Submit Project</span>
                 </>
               )}
             </button>
           </div>
+          {loading && <div role="status" aria-label="Uploading project" className="h-1.5 overflow-hidden rounded-full bg-[#E4E8FA]"><div className="h-full w-1/3 animate-pulse rounded-full bg-gradient-to-r from-[#315BDB] to-[#7547E8]" /></div>}
 
         </form>
       </div>

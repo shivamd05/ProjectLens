@@ -1,0 +1,15 @@
+import { useEffect, useState } from 'react'
+import { GraduationCap, Mail, ShieldCheck, UserRound } from 'lucide-react'
+import DashboardLayout from '../../components/layout/DashboardLayout'
+import { PageHeader } from '../../components/portal/PortalUI'
+import { useAuth } from '../../contexts/AuthContext'
+import { fetchMyAllocation, fetchMyFacultyGroups } from '../../services/api'
+
+export default function PortalProfile({ role }) {
+  const { user } = useAuth()
+  const [academic, setAcademic] = useState([])
+  useEffect(() => { if (role === 'student') fetchMyAllocation().then(setAcademic).catch(() => setAcademic([])); if (role === 'faculty') fetchMyFacultyGroups().then(setAcademic).catch(() => setAcademic([])) }, [role])
+  return <DashboardLayout><PageHeader eyebrow={`${role} workspace`} title="My profile" description="Your account and academic details from ProjectLens." />
+    <div className="grid gap-6 lg:grid-cols-[1.1fr_1fr]"><section className="card p-6"><div className="flex items-center gap-4 border-b border-[#E4E8FA] pb-6"><span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-[#315BDB] to-[#7547E8] text-2xl font-bold text-white">{user.name?.charAt(0)?.toUpperCase()}</span><div><h2 className="text-xl font-bold text-[#172554]">{user.name}</h2><p className="text-sm capitalize text-[#64748B]">{role} account</p></div></div><div className="mt-5 space-y-4">{[[UserRound,'Full name',user.name],[Mail,'Email address',user.email],[ShieldCheck,'Account role',role],[GraduationCap,'Department',user.department || 'Not provided']].map(([Icon,label,value]) => <div key={label} className="flex items-start gap-3"><Icon size={18} className="mt-0.5 text-[#7547E8]" /><div><p className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8]">{label}</p><p className="mt-0.5 text-sm font-medium capitalize text-[#172554]">{value}</p></div></div>)}</div></section><section className="card p-6"><h2 className="font-semibold text-[#172554]">Academic information</h2>{role === 'student' && academic.length ? <div className="mt-4 space-y-3">{academic.map(row => <div key={row.id} className="rounded-xl bg-[#F8F9FF] p-4 text-sm text-[#64748B]"><p className="font-semibold text-[#172554]">{row.academicYear} · Division {row.division} · Group {row.groupNumber}</p><p className="mt-1">Roll number: {row.rollNumber}</p><p>Faculty guide: {row.facultyGuideName}</p></div>)}</div> : role === 'faculty' && academic.length ? <p className="mt-4 text-sm text-[#64748B]">{new Set(academic.map(row => `${row.academicYear}-${row.division}-${row.groupNumber}`)).size} assigned groups · {academic.length} students</p> : <p className="mt-4 text-sm text-[#64748B]">{role === 'admin' ? 'Administration account' : 'No linked allocation is available yet.'}</p>}<div className="mt-6 rounded-xl border border-[#E4E8FA] bg-[#F8F9FF] p-4 text-xs leading-5 text-[#64748B]">Profile editing and password changes require account settings APIs that are not available in the current backend.</div></section></div>
+  </DashboardLayout>
+}

@@ -19,7 +19,7 @@ export default function Logo({ className = "w-7 h-7", textClassName = "text-xl f
       </div>
       {showText && (
         <span className={textClassName}>
-          PROJECT<span className="font-extrabold tracking-normal text-navy-900">LENSE</span>
+          PROJECT<span className="font-extrabold tracking-normal">LENS</span>
         </span>
       )}
     </div>

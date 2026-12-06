@@ -95,6 +95,43 @@ class ProjectApiIntegrationTest {
     }
 
     @Test
+    void facultySignupRequiresAdministratorDecisionBeforeLogin() throws Exception {
+        String email = "request-" + UUID.randomUUID() + "@example.test";
+        String password = "StrongFacultyPassword12";
+        String signup = mapper.writeValueAsString(Map.of("name", "New Faculty", "email", email,
+                "department", "Computer Engineering", "password", password));
+        String response = mvc.perform(post("/api/auth/faculty-requests").contentType(MediaType.APPLICATION_JSON).content(signup))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status", is("PENDING")))
+                .andExpect(jsonPath("$.passwordHash").doesNotExist()).andReturn().getResponse().getContentAsString();
+        String id = mapper.readTree(response).get("id").asText();
+        String credentials = mapper.writeValueAsString(Map.of("email", email, "password", password));
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content(credentials))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/auth/faculty-requests").contentType(MediaType.APPLICATION_JSON).content(signup))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/admin/faculty-requests").with(as(faculty))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/admin/faculty-requests").with(as(admin))).andExpect(status().isOk());
+        mvc.perform(post("/api/admin/faculty-requests/" + id + "/approve").with(as(admin)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("APPROVED")));
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content(credentials))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.user.role", is("faculty")));
+        mvc.perform(post("/api/admin/faculty-requests/" + id + "/reject").with(as(admin)))
+                .andExpect(status().isConflict());
+
+        String rejectedEmail = "reject-" + UUID.randomUUID() + "@example.test";
+        String rejectedSignup = mapper.writeValueAsString(Map.of("name", "Rejected Faculty", "email", rejectedEmail,
+                "department", "Engineering", "password", password));
+        String rejectedResponse = mvc.perform(post("/api/auth/faculty-requests").contentType(MediaType.APPLICATION_JSON).content(rejectedSignup))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String rejectedId = mapper.readTree(rejectedResponse).get("id").asText();
+        mvc.perform(post("/api/admin/faculty-requests/" + rejectedId + "/reject").with(as(admin)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("REJECTED")));
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("email", rejectedEmail, "password", password))))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void routesRequireAuthenticationAndUnknownProjectIsHidden() throws Exception {
         mvc.perform(get("/")).andExpect(status().isOk()).andExpect(jsonPath("$.service", is("ProjectLense AI Evaluation API")));
         mvc.perform(get("/api/projects/missing")).andExpect(status().isUnauthorized());

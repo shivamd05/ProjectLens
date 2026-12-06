@@ -1,158 +1,56 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { motion } from 'framer-motion'
-import { LayoutDashboard, FolderOpen, Upload, ClipboardList, MessageSquare, User, FileText, TrendingUp, Clock, CheckCircle, Eye, BarChart3, Bot, Sparkles, ArrowRight } from 'lucide-react'
+import { ArrowRight, BarChart3, CheckCircle2, Clock3, FileText, Sparkles, UploadCloud } from 'lucide-react'
 import DashboardLayout from '../../components/layout/DashboardLayout'
+import { EmptyState, ErrorNotice, LoadingSkeleton, PageHeader, ProjectTable, StatCard } from '../../components/portal/PortalUI'
 import { useAuth } from '../../contexts/AuthContext'
-import { fetchProjects, fetchMyAllocation } from '../../services/api'
-
-const sidebarItems = [
-  { icon: LayoutDashboard, label: 'Dashboard', path: '/student/dashboard' },
-  { icon: FolderOpen, label: 'My Projects', path: '/student/projects' },
-  { icon: Upload, label: 'Submit Project', path: '/student/submit' },
-  { icon: ClipboardList, label: 'Evaluations', path: '/student/projects' },
-  { icon: MessageSquare, label: 'Feedback', path: '/student/projects' },
-]
-
-const statusConfig = {
-  'submitted': { label: 'Submitted', class: 'badge-submitted' },
-  'under-review': { label: 'Under Review', class: 'badge-review' },
-  'evaluated': { label: 'Evaluated', class: 'badge-evaluated' },
-  'approved': { label: 'Approved', class: 'badge-approved' },
-}
+import { fetchMyAllocation, fetchProjectEvaluation, fetchProjectReviews, fetchProjectsWithSubmissionTypes } from '../../services/api'
 
 export default function StudentDashboard() {
   const { user } = useAuth()
   const [projects, setProjects] = useState([])
   const [allocations, setAllocations] = useState([])
-
+  const [reviews, setReviews] = useState([])
+  const [evaluation, setEvaluation] = useState(null)
+  const [evaluations, setEvaluations] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   useEffect(() => {
-    fetchProjects().then(setProjects).catch(() => setProjects([]))
-    fetchMyAllocation().then(setAllocations).catch(() => setAllocations([]))
+    let live = true
+    Promise.all([fetchProjectsWithSubmissionTypes(), fetchMyAllocation()]).then(async ([list, assigned]) => {
+      if (!live) return
+      setAllocations(assigned)
+      const [stages, ...results] = await Promise.allSettled([
+        list[0] ? fetchProjectReviews(list[0].id) : Promise.resolve([]),
+        ...list.map(project => fetchProjectEvaluation(project.id)),
+      ])
+      if (live) {
+        const available = results.map((result, index) => result.status === 'fulfilled' ? { projectId: list[index].id, ...result.value } : null).filter(Boolean)
+        setReviews(stages.status === 'fulfilled' ? stages.value : [])
+        setEvaluations(available)
+        setEvaluation(available[0] || null)
+        setProjects(list.map(project => {
+          const result = available.find(item => item.projectId === project.id && item.status === 'APPROVED')
+          return { ...project, aiEvaluation: result ? { overallScore: result.totalMarks, maximumMarks: result.maximumMarks } : undefined }
+        }))
+      }
+    }).catch(e => live && setError(e.message)).finally(() => live && setLoading(false))
+    return () => { live = false }
   }, [user.id])
-
-  const stats = [
-    { label: 'Projects Submitted', value: projects.length, icon: FileText, color: 'from-blue-500 to-indigo-600' },
-    { label: 'Under Evaluation', value: projects.filter(p => ['submitted', 'under-review', 'evaluated'].includes(p.status)).length, icon: Clock, color: 'from-yellow-500 to-orange-500' },
-    { label: 'Completed', value: projects.filter(p => p.status === 'approved').length, icon: CheckCircle, color: 'from-green-500 to-emerald-600' },
-    { label: 'Average Score', value: projects.length > 0 ? Math.round(projects.reduce((sum, p) => sum + (p.facultyEvaluation?.finalScore || p.aiEvaluation?.overallScore || 0), 0) / projects.length) + '%' : 'N/A', icon: BarChart3, color: 'from-purple-500 to-indigo-600' },
-  ]
-
-  return (
-    <DashboardLayout sidebarItems={sidebarItems}>
-      <div className="mb-6 flex items-center justify-between flex-wrap gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-navy-900">Welcome back, {user.name?.split(' ')[0]} 👋</h1>
-        <p className="text-gray-500 text-sm mt-0.5">Track your submitted projects and evaluations.</p>
-        </div>
-      </div>
-
-      {allocations.length > 0 && <section className="card p-5 mb-6"><h2 className="font-semibold text-navy-900">Official group allocation</h2>{allocations.map(row => <div key={row.id} className="mt-2 text-sm text-gray-700"><strong>{row.academicYear}</strong> · Division {row.division} · Group {row.groupNumber} · Guide: {row.facultyGuideName}</div>)}</section>}
-
-      {/* Stats */}
-      {/*
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-        {stats.map((s, i) => (
-          <motion.div
-            key={i}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: i * 0.1 }}
-            className="stat-card"
-          >
-            <div className="flex items-center justify-between mb-3">
-              <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${s.color} flex items-center justify-center`}>
-                <s.icon className="w-5 h-5 text-white" />
-              </div>
-              <TrendingUp className="w-4 h-4 text-green-500" />
-            </div>
-            <p className="text-2xl font-bold text-navy-900">{s.value}</p>
-            <p className="text-sm text-gray-500 mt-1">{s.label}</p>
-          </motion.div>
-        ))}
-      </div> */}
-
-      {/* Quick Actions */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-8">
-        <Link to="/student/submit" className="card p-6 group hover:border-indigo-200">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-indigo-50 flex items-center justify-center group-hover:bg-indigo-100 transition">
-              <Upload className="w-6 h-6 text-indigo-600" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-navy-900">Submit New Project</h3>
-              <p className="text-sm text-gray-500">Upload a new project for evaluation</p>
-            </div>
-          </div>
-        </Link>
-        <Link to="/student/projects" className="card p-6 group hover:border-indigo-200">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-purple-50 flex items-center justify-center group-hover:bg-purple-100 transition">
-              <FolderOpen className="w-6 h-6 text-purple-600" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-navy-900">View Projects</h3>
-              <p className="text-sm text-gray-500">Check your project statuses</p>
-            </div>
-          </div>
-        </Link>
-        <Link to="/student/projects" className="card p-6 group hover:border-indigo-200">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-green-50 flex items-center justify-center group-hover:bg-green-100 transition">
-              <Bot className="w-6 h-6 text-green-600" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-navy-900">Review Feedback</h3>
-              <p className="text-sm text-gray-500">View evaluation results and faculty feedback</p>
-            </div>
-          </div>
-        </Link>
-      </div>
-
-      {/* Recent Projects */}
-      <div className="card">
-        <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-navy-900">Recent Projects</h2>
-          <Link to="/student/projects" className="text-sm text-indigo-600 font-medium hover:text-indigo-800">View All</Link>
-        </div>
-        {projects.length === 0 ? (
-          <div className="p-12 text-center">
-            <FolderOpen className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-            <p className="text-gray-500 font-medium">No projects yet</p>
-            <p className="text-gray-400 text-sm mt-1">Submit your first project to get started</p>
-            <Link to="/student/submit" className="btn-primary inline-flex items-center gap-2 mt-4 text-sm">
-              <Upload className="w-4 h-4" /> Submit Project
-            </Link>
-          </div>
-        ) : (
-          <div className="divide-y divide-gray-50">
-            {projects.map((project) => (
-              <div key={project.id} className="px-6 py-4 flex items-center justify-between hover:bg-gray-50/50 transition">
-                <div className="flex items-center gap-4 flex-1 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
-                    <FileText className="w-5 h-5 text-indigo-600" />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="font-medium text-navy-900 truncate">{project.title}</h3>
-                    <p className="text-xs text-gray-500">{new Date(project.submittedAt).toLocaleDateString()}</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-4">
-                  <span className={statusConfig[project.status]?.class || 'badge-submitted'}>
-                    {statusConfig[project.status]?.label || project.status}
-                  </span>
-                  <span className="text-sm font-semibold text-navy-900 hidden sm:block">
-                    {project.facultyEvaluation?.finalScore || project.aiEvaluation?.overallScore || '-'}/100
-                  </span>
-                  <Link to={`/student/projects/${project.id}`} className="p-2 rounded-lg hover:bg-indigo-50 text-gray-400 hover:text-indigo-600 transition">
-                    <Eye className="w-4 h-4" />
-                  </Link>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </DashboardLayout>
-  )
+  const scores = evaluations.filter(result => result.status === 'APPROVED' && Number(result.maximumMarks) > 0)
+    .map(result => Number(result.totalMarks) / Number(result.maximumMarks) * 100)
+  const average = scores.length ? `${Math.round(scores.reduce((sum, value) => sum + value, 0) / scores.length)}%` : '—'
+  const latest = projects[0]
+  return <DashboardLayout>
+    <PageHeader eyebrow="Student workspace" title={`Welcome back, ${user.name?.split(' ')[0] || 'Student'}!`} description="Track your projects, view evaluations and get AI-powered feedback." action={<Link to="/student/submit" className="btn-primary inline-flex items-center gap-2 text-sm"><UploadCloud size={18} />Submit New Project</Link>} />
+    <div className="relative mb-7 overflow-hidden rounded-[22px] bg-gradient-to-r from-[#101B49] via-[#315BDB] to-[#7547E8] p-6 text-white shadow-xl shadow-indigo-900/10 sm:p-8"><div className="relative z-10"><p className="text-xs font-bold uppercase tracking-[.2em] text-indigo-100">Your academic journey</p><h2 className="mt-2 text-xl font-semibold sm:text-2xl">Every review moves your project forward.</h2><p className="mt-2 max-w-xl text-sm text-indigo-100">Follow faculty progress reviews, submit an updated report or archive, and read approved AI feedback in one place.</p><Link to="/student/projects" className="mt-5 inline-flex items-center gap-2 rounded-xl bg-white/15 px-4 py-2 text-sm font-semibold hover:bg-white/25">Explore projects <ArrowRight size={16} /></Link></div><Sparkles size={130} className="absolute -right-4 -top-4 text-white/10" /></div>
+    <ErrorNotice message={error} onRetry={() => window.location.reload()} />
+    {loading ? <LoadingSkeleton /> : <>
+      <div className="mb-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><StatCard label="Total Projects" value={projects.length} icon={FileText} /><StatCard label="Under Evaluation" value={projects.filter(p => ['submitted', 'under-review', 'evaluated'].includes(p.status)).length} icon={Clock3} tone="orange" /><StatCard label="Completed Evaluations" value={evaluations.filter(result => result.status === 'APPROVED').length} icon={CheckCircle2} tone="green" /><StatCard label="Average AI Score" value={average} icon={BarChart3} tone="violet" detail="Based on approved AI results" /></div>
+      {allocations.length > 0 && <section className="card mb-7 flex flex-wrap items-center justify-between gap-3 p-5"><div><p className="text-xs font-bold uppercase tracking-wider text-[#7547E8]">Official group allocation</p>{allocations.map(row => <p key={row.id} className="mt-1 text-sm font-medium text-[#172554]">{row.academicYear} · Division {row.division} · Group {row.groupNumber} · Guide {row.facultyGuideName}</p>)}</div><Link to="/student/profile" className="text-sm font-semibold text-[#315BDB]">View profile →</Link></section>}
+      <ProjectTable projects={projects} role="student" title="Recent projects" limit={5} emptyAction={<Link to="/student/submit" className="btn-primary text-sm">Submit your first project</Link>} />
+      <div className="mt-7 grid gap-6 xl:grid-cols-[1.2fr_1fr]"><section className="card p-6"><div className="mb-5 flex items-center justify-between"><h2 className="font-semibold text-[#172554]">Evaluation progress</h2>{latest && <Link to={`/student/projects/${latest.id}`} className="text-sm font-semibold text-[#315BDB]">View workflow →</Link>}</div>{reviews.length ? <div className="grid gap-3 md:grid-cols-3">{reviews.map((stage, i) => <div key={stage.id} className="rounded-2xl border border-[#E4E8FA] bg-[#F9FAFF] p-4"><span className="text-xs font-bold text-[#7547E8]">0{i + 1}</span><h3 className="mt-2 text-sm font-semibold text-[#172554]">{stage.name}</h3><p className={`mt-2 text-xs font-semibold ${stage.completed ? 'text-emerald-600' : 'text-amber-600'}`}>{stage.completed ? 'Completed' : 'Pending'}</p><p className="mt-2 text-sm text-[#172554]">{stage.completed ? `${stage.marksObtained} / ${stage.maxMarks}` : `— / ${stage.maxMarks}`}</p>{stage.feedback && <p className="mt-2 line-clamp-3 text-xs text-[#64748B]">{stage.feedback}</p>}</div>)}</div> : <EmptyState icon={Clock3} title="No review stages yet" description="Review progress appears after your first project is submitted." />}<p className="mt-4 rounded-xl bg-[#EEF1FF] p-3 text-xs text-[#315BDB]">Complete all faculty reviews and submit your final project for AI evaluation.</p></section>
+      <section className="card p-6"><div className="mb-5 flex items-center gap-2"><Sparkles size={19} className="text-[#7547E8]" /><h2 className="font-semibold text-[#172554]">AI feedback preview</h2></div>{evaluation ? <><p className="text-3xl font-bold text-[#172554]">{evaluation.totalMarks}<span className="text-lg text-[#64748B]"> / {evaluation.maximumMarks}</span></p><p className="mt-1 text-xs font-semibold uppercase tracking-wider text-emerald-600">Faculty approved</p><p className="mt-4 line-clamp-5 text-sm leading-6 text-[#64748B]">{evaluation.overallFeedback}</p>{evaluation.details?.find(item => item.improvementSuggestions) && <p className="mt-3 rounded-xl bg-[#F5F6FF] p-3 text-xs text-[#64748B]"><strong className="text-[#172554]">Suggested improvement:</strong> {evaluation.details.find(item => item.improvementSuggestions).improvementSuggestions}</p>}<Link to={`/student/projects/${evaluation.projectId}`} className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-[#315BDB]">View detailed report <ArrowRight size={15} /></Link></> : <EmptyState icon={Sparkles} title="Feedback will appear here" description="Only faculty-approved AI evaluations are visible to students." />}</section></div>
+    </>}
+  </DashboardLayout>
 }
