@@ -4,7 +4,7 @@ import { motion } from 'framer-motion'
 import { LayoutDashboard, FolderOpen, Brain, ClipboardCheck, BarChart3, FileText, TrendingUp, Clock, CheckCircle, Eye, Users, Shield, Bot, Sparkles, ArrowRight } from 'lucide-react'
 import DashboardLayout from '../../components/layout/DashboardLayout'
 import { useAuth } from '../../contexts/AuthContext'
-import { fetchProjects } from '../../services/api'
+import { averageAiScore, fetchProjects, formatAiScore } from '../../services/api'
 
 const sidebarItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/faculty/dashboard' },
@@ -33,7 +33,7 @@ export default function FacultyDashboard() {
     { label: 'Assigned Projects', value: projects.length, icon: FileText, color: 'from-blue-500 to-indigo-600' },
     { label: 'Pending Review', value: projects.filter(p => p.status !== 'approved').length, icon: Clock, color: 'from-yellow-500 to-orange-500' },
     { label: 'Completed', value: projects.filter(p => p.status === 'approved').length, icon: CheckCircle, color: 'from-green-500 to-emerald-600' },
-    { label: 'Average Score', value: projects.length > 0 ? Math.round(projects.reduce((sum, p) => sum + (p.aiEvaluation?.overallScore || 0), 0) / projects.length) + '%' : 'N/A', icon: BarChart3, color: 'from-purple-500 to-indigo-600' },
+    { label: 'Average Score', value: averageAiScore(projects) == null ? 'N/A' : `${averageAiScore(projects)}%`, icon: BarChart3, color: 'from-purple-500 to-indigo-600' },
   ]
 
   return (
@@ -103,12 +103,12 @@ export default function FacultyDashboard() {
                     </div>
                   </td>
                   <td className="px-6 py-4 text-sm text-navy-900 font-medium truncate max-w-[200px]">{project.title}</td>
-                  <td className="px-6 py-4 text-sm font-semibold text-navy-900 hidden md:table-cell">{project.aiEvaluation?.overallScore || '-'}/100</td>
+                  <td className="px-6 py-4 text-sm font-semibold text-navy-900 hidden md:table-cell">{formatAiScore(project)}</td>
                   <td className="px-6 py-4 hidden md:table-cell">
                     <span className={`text-xs font-semibold px-2 py-1 rounded-lg ${
-                      (project.aiEvaluation?.similarity || 0) <= 15 ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'
+                      project.aiEvaluation?.similarity == null || project.aiEvaluation.similarity <= 15 ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'
                     }`}>
-                      {project.aiEvaluation?.similarity || 0}%
+                      {project.aiEvaluation?.similarity == null ? '—' : `${project.aiEvaluation.similarity}%`}
                     </span>
                   </td>
                   <td className="px-6 py-4">

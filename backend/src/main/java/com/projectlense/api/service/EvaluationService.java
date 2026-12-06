@@ -1,14 +1,18 @@
 package com.projectlense.api.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.time.Duration;
 
@@ -44,25 +48,42 @@ public class EvaluationService {
             }
             """;
     private final RestClient http = RestClient.builder().requestFactory(requestFactory()).build();
+    private final RestClient ollamaHttp = RestClient.builder().requestFactory(ollamaRequestFactory()).build();
     private final String geminiKey;
     private final String geminiModel;
     private final String openAiKey;
     private final String openAiModel;
+    private final String provider;
+    private final String ollamaBaseUrl;
+    private final String ollamaModel;
 
     public EvaluationService(@Value("${GEMINI_API_KEY:}") String geminiKey,
                              @Value("${projectlense.evaluation.gemini-model:gemini-3.8-flash}") String geminiModel,
                              @Value("${OPENAI_API_KEY:}") String openAiKey,
-                             @Value("${OPENAI_MODEL:gpt-6-luna}") String openAiModel) {
+                             @Value("${OPENAI_MODEL:gpt-6-luna}") String openAiModel,
+                             @Value("${LLM_PROVIDER:auto}") String provider,
+                             @Value("${OLLAMA_BASE_URL:http://127.0.0.1:11434}") String ollamaBaseUrl,
+                             @Value("${OLLAMA_MODEL:llama3.2}") String ollamaModel) {
         this.geminiKey = geminiKey;
         this.geminiModel = geminiModel;
         this.openAiKey = openAiKey;
         this.openAiModel = openAiModel;
+        this.provider = provider.trim().toLowerCase(java.util.Locale.ROOT);
+        this.ollamaBaseUrl = ollamaBaseUrl.replaceAll("/+$", "");
+        this.ollamaModel = ollamaModel;
     }
 
     private static JdkClientHttpRequestFactory requestFactory() {
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(client);
         factory.setReadTimeout(Duration.ofSeconds(30));
+        return factory;
+    }
+
+    private static SimpleClientHttpRequestFactory ollamaRequestFactory() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(10));
+        factory.setReadTimeout(Duration.ofMinutes(15));
         return factory;
     }
 
@@ -80,6 +101,7 @@ public class EvaluationService {
 
     /** Uses the configured provider for a caller-supplied rubric prompt without demo-score fallback. */
     public String evaluateRubricPrompt(String evaluationPrompt) throws Exception {
+        if ("ollama".equals(provider)) return callOllamaText(evaluationPrompt);
         List<Exception> failures = new ArrayList<>();
         if (!geminiKey.isBlank()) {
             try { return callGeminiText(evaluationPrompt); }
@@ -92,6 +114,64 @@ public class EvaluationService {
         IllegalStateException unavailable = new IllegalStateException("No configured LLM provider returned a valid response");
         failures.forEach(unavailable::addSuppressed);
         throw unavailable;
+    }
+
+    @SuppressWarnings("unchecked")
+    private String callOllamaText(String prompt) {
+        Map<Integer, BigDecimal> criterionLimits = rubricCriterionLimits(prompt);
+        List<Map<String, Object>> criterionVariants = new ArrayList<>();
+        criterionLimits.forEach((id, maximum) -> criterionVariants.add(Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "criterionId", Map.of("type", "integer", "const", id),
+                        "awardedMarks", Map.of("type", "number", "minimum", 0, "maximum", maximum,
+                                "multipleOf", 0.01),
+                        "justification", Map.of("type", "string"),
+                        "improvementSuggestions", Map.of("type", "string")),
+                "required", List.of("criterionId", "awardedMarks", "justification", "improvementSuggestions"))));
+        Map<String, Object> criterionSchema = Map.of("oneOf", criterionVariants);
+        Map<String, Object> evaluationSchema = Map.of(
+                "type", "array", "items", criterionSchema,
+                "minItems", criterionLimits.size(), "maxItems", criterionLimits.size());
+        Map<String, Object> format = Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "evaluation", evaluationSchema,
+                        "overallFeedback", Map.of("type", "string")),
+                "required", List.of("evaluation", "overallFeedback"));
+        Map<String, Object> payload = Map.of("model", ollamaModel, "prompt", prompt,
+                "format", format, "stream", false,
+                "options", Map.of("temperature", 0, "num_ctx", 16384, "num_predict", 4096));
+        Map<String, Object> data = ollamaHttp.post().uri(ollamaBaseUrl + "/api/generate")
+                .body(payload).retrieve().body(Map.class);
+        if (data == null || !(data.get("response") instanceof String response) || response.isBlank()) {
+            throw new IllegalStateException("Ollama returned no evaluation text");
+        }
+        if ("length".equals(data.get("done_reason"))) {
+            throw new IllegalStateException("Ollama stopped because the response exceeded its output limit");
+        }
+        return response;
+    }
+
+    static Map<Integer, BigDecimal> rubricCriterionLimits(String prompt) {
+        String marker = "Evaluation input JSON:";
+        int start = prompt.indexOf(marker);
+        if (start < 0) throw new IllegalArgumentException("Rubric evaluation input is missing");
+        try {
+            JsonNode criteria = new ObjectMapper().readTree(prompt.substring(start + marker.length())).path("criteria");
+            if (!criteria.isArray() || criteria.isEmpty()) throw new IllegalArgumentException("Rubric has no criteria");
+            Map<Integer, BigDecimal> limits = new LinkedHashMap<>();
+            for (JsonNode criterion : criteria) {
+                if (!criterion.path("criterionId").canConvertToInt()) throw new IllegalArgumentException("Invalid rubric criterion ID");
+                JsonNode maximum = criterion.path("maximumMarks");
+                if (!maximum.isNumber()) throw new IllegalArgumentException("Invalid rubric criterion maximum");
+                limits.put(criterion.path("criterionId").intValue(), maximum.decimalValue());
+            }
+            if (limits.size() != criteria.size()) throw new IllegalArgumentException("Duplicate rubric criterion ID");
+            return limits;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalArgumentException("Rubric evaluation input is not valid JSON", e);
+        }
     }
 
     @SuppressWarnings("unchecked")

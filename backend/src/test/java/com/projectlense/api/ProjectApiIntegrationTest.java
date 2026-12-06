@@ -158,6 +158,9 @@ class ProjectApiIntegrationTest {
                 .andExpect(jsonPath("$.rubricName", is("PDF Test Rubric")))
                 .andExpect(jsonPath("$.totalMarks", is(88.0))).andReturn().getResponse().getContentAsString();
         int evaluationId = mapper.readTree(evaluationResponse).path("evaluationId").asInt();
+        mvc.perform(get("/api/projects").with(as(faculty)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == '" + id + "')].ai_evaluation.overall_score").value(org.hamcrest.Matchers.hasItem(88.0)));
         mvc.perform(get("/api/evaluations/" + evaluationId).with(as(student))).andExpect(status().isNotFound());
         mvc.perform(post("/api/evaluations/" + evaluationId + "/approve").with(as(otherFaculty)))
                 .andExpect(status().isForbidden());
@@ -204,6 +207,10 @@ class ProjectApiIntegrationTest {
     @Test
     void unassignedFacultyCannotEnterReviewsAndInvalidProjectFieldsAreRejected() throws Exception {
         String id = createProject("Access workflow " + UUID.randomUUID());
+        UserEntity sameNameFaculty = users.save(new UserEntity(UUID.randomUUID().toString(), faculty.getName(),
+                "same-name-" + UUID.randomUUID() + "@example.test", "unused", "faculty", "Engineering"));
+        createSession(sameNameFaculty);
+        mvc.perform(get("/api/projects/" + id).with(as(sameNameFaculty))).andExpect(status().isNotFound());
         mvc.perform(post("/api/projects/" + id + "/reviews").with(as(otherFaculty)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reviewId\":1,\"marksObtained\":1}"))
                 .andExpect(status().isForbidden());
@@ -213,6 +220,29 @@ class ProjectApiIntegrationTest {
         mvc.perform(get("/api/rubrics").with(as(admin))).andExpect(status().isOk());
         mvc.perform(post("/api/projects/" + id + "/approve").with(as(faculty)))
                 .andExpect(status().isGone());
+    }
+
+    @Test
+    void completedEvaluationCannotBeApprovedAfterNewSubmission() throws Exception {
+        String id = createProject("Stale evaluation " + UUID.randomUUID());
+        upload(id, new MockMultipartFile("file", "first.pdf", "application/pdf", samplePdf()))
+                .andExpect(status().isCreated());
+        JsonNode stages = mapper.readTree(mvc.perform(get("/api/projects/" + id + "/reviews").with(as(faculty)))
+                .andReturn().getResponse().getContentAsString());
+        for (JsonNode stage : stages) {
+            mvc.perform(post("/api/projects/" + id + "/reviews").with(as(faculty))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"reviewId\":" + stage.path("id").asInt() + ",\"marksObtained\":1}"))
+                    .andExpect(status().isCreated());
+        }
+        mockValidLlm(SubmissionType.PDF, 80);
+        int evaluationId = mapper.readTree(mvc.perform(post("/api/projects/" + id + "/evaluate").with(as(faculty)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("evaluationId").asInt();
+        upload(id, new MockMultipartFile("file", "newer.pdf", "application/pdf", samplePdf()))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/evaluations/" + evaluationId + "/approve").with(as(faculty))
+                .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isConflict());
     }
 
     @Test

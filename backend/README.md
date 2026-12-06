@@ -29,6 +29,16 @@ OPENAI_API_KEY=your-openai-api-key
 OPENAI_MODEL=gpt-6-luna
 ```
 
+For local final rubric evaluation with Ollama, start the Ollama server, pull a model, and set these values in `.env`:
+
+```dotenv
+LLM_PROVIDER=ollama
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=llama3.2
+```
+
+The final rubric evaluation uses Ollama's `/api/generate` JSON mode when `LLM_PROVIDER=ollama`. Restart Spring Boot after changing `.env`. Semantic similarity still requires `OPENAI_API_KEY` because its embeddings use the OpenAI API.
+
 Before students submit, an administrator must provision faculty accounts. Students then select a guide from `GET /api/faculty-guides`, create the project with `POST /api/projects`, and upload a `.pdf` or `.zip` file to `POST /api/projects/{projectId}/submissions` using the multipart field `file`. The upload limit is 100 MB.
 
 Faculty enter one record for each configured stage using `GET /api/projects/{projectId}/reviews` and `POST /api/projects/{projectId}/reviews`. Only after all three reviews and a final submission exist can the assigned faculty guide call `POST /api/projects/{projectId}/evaluate`. The returned AI score is a recommendation; the faculty member must call `POST /api/evaluations/{evaluationId}/approve` or `/reject`. Progress review marks are never added to the final rubric score. Students can see the final evaluation only after it is approved.

@@ -77,9 +77,10 @@ public class ProjectAccessService {
 
     public boolean isAssignedFaculty(ProjectEntity project, UserEntity user) {
         JsonNode payload = payload(project);
-        if (matches(payload.path("faculty_id").asText(null), user.getId())) return true;
+        String facultyId = payload.path("faculty_id").asText(null);
+        if (facultyId != null && !facultyId.isBlank()) return matches(facultyId, user.getId());
         String assigned = project.getFacultyCoordinator();
-        return matches(assigned, user.getId()) || matches(assigned, user.getName()) || matches(assigned, user.getEmail());
+        return matches(assigned, user.getId()) || matches(assigned, user.getEmail());
     }
 
     public static boolean isAdmin(UserEntity user) { return user != null && "admin".equalsIgnoreCase(user.getRole()); }

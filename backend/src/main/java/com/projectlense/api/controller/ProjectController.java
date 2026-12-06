@@ -4,6 +4,9 @@ import com.projectlense.api.service.ProjectService;
 import com.projectlense.api.service.ProjectLifecycleService;
 import com.projectlense.api.service.ProjectSubmissionService;
 import com.projectlense.api.service.ProjectAccessService;
+import com.projectlense.api.repository.AiEvaluationRepository;
+import com.projectlense.api.repository.ProjectSubmissionRepository;
+import com.projectlense.api.entity.EvaluationStatus;
 import com.projectlense.api.dto.ProjectWorkflowDtos;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
@@ -16,6 +19,7 @@ import com.projectlense.api.entity.UserEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.transaction.annotation.Transactional;
 
 @RestController
 public class ProjectController {
@@ -23,11 +27,15 @@ public class ProjectController {
     private final ProjectLifecycleService lifecycle;
     private final ProjectSubmissionService submissions;
     private final ProjectAccessService access;
+    private final AiEvaluationRepository evaluations;
+    private final ProjectSubmissionRepository submissionRecords;
     private final String provider;
     public ProjectController(ProjectService projects, ProjectLifecycleService lifecycle,
                              ProjectSubmissionService submissions, ProjectAccessService access,
+                             AiEvaluationRepository evaluations, ProjectSubmissionRepository submissionRecords,
                              @Value("${LLM_PROVIDER:Auto (Gemini / OpenAI / Content-Aware Fallback)}") String provider) {
-        this.projects = projects; this.lifecycle = lifecycle; this.submissions = submissions; this.access = access; this.provider = provider;
+        this.projects = projects; this.lifecycle = lifecycle; this.submissions = submissions; this.access = access;
+        this.evaluations = evaluations; this.submissionRecords = submissionRecords; this.provider = provider;
     }
 
     @GetMapping("/")
@@ -37,6 +45,7 @@ public class ProjectController {
     }
 
     @PostMapping(value = "/api/projects/upload", consumes = "multipart/form-data")
+    @Transactional
     public Map<String, Object> upload(@RequestParam String title,
             @RequestParam(defaultValue = "") String description,
             @RequestParam(defaultValue = "Computer Science") String department,
@@ -54,10 +63,27 @@ public class ProjectController {
     }
 
     @GetMapping("/api/projects")
+    @Transactional(readOnly = true)
     public List<Map<String, Object>> list(Authentication authentication) {
         UserEntity user=currentUser(authentication);
         List<Map<String, Object>> records = projects.list(null);
-        return access.visibleProjects(records, user);
+        List<Map<String, Object>> visible = access.visibleProjects(records, user);
+        if (ProjectAccessService.isStudent(user)) return visible;
+        for (Map<String, Object> record : visible) {
+            submissionRecords.findFirstByProject_IdOrderBySubmissionDateDesc(String.valueOf(record.get("id")))
+                    .ifPresent(submission -> {
+                        record.remove("ai_evaluation");
+                        record.remove("aiEvaluation");
+                        evaluations.findFirstBySubmission_IdOrderByEvaluatedAtDesc(submission.getId())
+                                .filter(evaluation -> evaluation.getStatus() == EvaluationStatus.COMPLETED
+                                        || evaluation.getStatus() == EvaluationStatus.APPROVED)
+                                .ifPresent(evaluation -> record.put("ai_evaluation", Map.of(
+                                        "overall_score", evaluation.getTotalMarks(),
+                                        "maximum_marks", evaluation.getRubric().getTotalMarks(),
+                                        "status", evaluation.getStatus().name())));
+                    });
+        }
+        return visible;
     }
 
     @GetMapping("/api/projects/{project_id}")

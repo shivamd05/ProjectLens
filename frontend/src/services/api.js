@@ -32,12 +32,22 @@ function normalizeProject(project) {
     academicYear: project.academic_year || project.academicYear,
     facultyGuide: project.faculty_guide || project.facultyGuide,
     aiEvaluation: ai ? { ...ai, overallScore: ai.overall_score ?? ai.overallScore,
+      maximumMarks: ai.maximum_marks ?? ai.maximumMarks ?? 100,
       criterionScores: ai.criterion_scores || ai.criterionScores } : undefined,
     facultyEvaluation: faculty ? { ...faculty, finalScore: faculty.final_score ?? faculty.finalScore } : undefined,
     status: statusMap[project.status] || project.status }
 }
 export async function uploadProjectReport(formData) { return request('/api/projects/upload', { method: 'POST', body: formData }) }
 export async function fetchProjects() { return (await request('/api/projects')).map(normalizeProject) }
+export function formatAiScore(project) {
+  const score = project.aiEvaluation?.overallScore
+  return score == null ? '—' : `${score}/${project.aiEvaluation.maximumMarks}`
+}
+export function averageAiScore(projects) {
+  const scores = projects.map(project => project.aiEvaluation?.overallScore)
+    .filter(score => score != null).map(Number)
+  return scores.length ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length) : null
+}
 export async function fetchProjectById(id) { return normalizeProject(await request(`/api/projects/${encodeURIComponent(id)}`)) }
 export async function submitFacultyReview(id, reviewData) { return request(`/api/projects/${encodeURIComponent(id)}/faculty-review`, { method: 'POST', ...json(reviewData) }) }
 export async function approveProjectEvaluation(id, approvalData) { return request(`/api/projects/${encodeURIComponent(id)}/approve`, { method: 'POST', ...json(approvalData) }) }

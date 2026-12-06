@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import DashboardLayout from '../../components/layout/DashboardLayout'
 import { useToast } from '../../contexts/ToastContext'
-import { checkProjectSimilarity, createProject, fetchFacultyGuides, uploadProjectSubmission } from '../../services/api'
+import { checkProjectSimilarity, fetchFacultyGuides, uploadProjectReport } from '../../services/api'
 
 const sidebarItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/student/dashboard' },
@@ -30,7 +30,6 @@ export default function SubmitProject() {
   const [similarityError, setSimilarityError] = useState('')
   const [facultyGuides, setFacultyGuides] = useState([])
   const [guidesError, setGuidesError] = useState('')
-  const [draftProject, setDraftProject] = useState(null)
   
   const [form, setForm] = useState({
     title: '',
@@ -101,19 +100,15 @@ export default function SubmitProject() {
 
     setLoading(true)
     try {
-      let project = draftProject
-      if (!project) {
-        setPipelineStep('Saving project details...')
-        const created = await createProject({
-          title: form.title.trim(), description: form.description.trim(), department: form.department,
-          academicYear: form.academicYear, facultyGuide: form.facultyGuide,
-        })
-        project = created.project
-        setDraftProject(project)
-      }
-      setPipelineStep(`Uploading ${uploadMode.toUpperCase()} submission...`)
-      await uploadProjectSubmission(project.id, selectedFile)
-      setDraftProject(null)
+      setPipelineStep(`Saving project and ${uploadMode.toUpperCase()} submission...`)
+      const data = new FormData()
+      data.append('title', form.title.trim())
+      data.append('description', form.description.trim())
+      data.append('department', form.department)
+      data.append('academic_year', form.academicYear)
+      data.append('faculty_guide', form.facultyGuide)
+      data.append('report', selectedFile)
+      const { project } = await uploadProjectReport(data)
       setLoading(false)
       addToast('Submission received. Faculty progress reviews must be completed before AI evaluation.', 'success')
       navigate(`/student/projects/${project.id}`)

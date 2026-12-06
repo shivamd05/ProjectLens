@@ -99,6 +99,11 @@ public class AiEvaluationPersistenceService {
         if (evaluation.getStatus() != EvaluationStatus.COMPLETED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a completed AI recommendation can be approved or rejected");
         }
+        Integer latestSubmissionId = submissions.findFirstByProject_IdOrderBySubmissionDateDesc(evaluation.getProject().getId())
+                .map(ProjectSubmissionEntity::getId).orElse(null);
+        if (!evaluation.getSubmission().getId().equals(latestSubmissionId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A newer submission exists; evaluate it before making a decision");
+        }
         UserEntity user = users.getReferenceById(userId);
         evaluation.setStatus(approve ? EvaluationStatus.APPROVED : EvaluationStatus.REJECTED);
         evaluation.getProject().setStatus(approve ? "approved" : "under_review");

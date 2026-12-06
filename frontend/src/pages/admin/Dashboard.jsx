@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { LayoutDashboard, Users, FolderOpen, ClipboardCheck, Settings, BarChart3, TrendingUp, FileText, CheckCircle, Clock, UserCheck, GraduationCap, Award } from 'lucide-react'
 import DashboardLayout from '../../components/layout/DashboardLayout'
 import { useAuth } from '../../contexts/AuthContext'
-import { fetchProjects } from '../../services/api'
+import { averageAiScore, fetchProjects, formatAiScore } from '../../services/api'
 import { createExcelImport, fetchExcelImportPreview, approveExcelImport, cancelExcelImport, createFacultyAccount } from '../../services/api'
 
 const sidebarItems = [
@@ -200,7 +200,7 @@ export default function AdminDashboard() {
             </div>
             <div className="bg-purple-50 rounded-xl p-4 text-center">
               <p className="text-3xl font-bold text-purple-600">
-                {projects.length > 0 ? Math.round(projects.reduce((s, p) => s + (p.aiEvaluation?.overallScore || 0), 0) / projects.length) : 0}
+                {averageAiScore(projects) ?? '—'}
               </p>
               <p className="text-sm text-purple-700 mt-1">Avg. AI Score</p>
             </div>
@@ -284,7 +284,7 @@ export default function AdminDashboard() {
                       {statusConfig[p.status]?.label || p.status}
                     </span>
                   </td>
-                  <td className="px-6 py-4 text-sm font-semibold text-navy-900 hidden md:table-cell">{p.aiEvaluation?.overallScore || '-'}/100</td>
+                  <td className="px-6 py-4 text-sm font-semibold text-navy-900 hidden md:table-cell">{formatAiScore(p)}</td>
                   <td className="px-6 py-4"><Link to={`/admin/projects/${p.id}`} className="rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700">Open reviews</Link></td>
                 </tr>
               ))}

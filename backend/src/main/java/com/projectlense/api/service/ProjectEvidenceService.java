@@ -63,6 +63,7 @@ public class ProjectEvidenceService {
                 documentText = safeText(pdf.get("text"));
                 abstractText = abstractFrom(documentText);
             }
+            analysis.remove("pdf_report_data");
             String codeEvidence = collectSourceEvidence(target);
             if (!codeEvidence.isBlank()) analysis.put("source_evidence", codeEvidence);
             analysis.put("document_type", "ZIP source archive");
@@ -76,7 +77,10 @@ public class ProjectEvidenceService {
         Object sourceEvidence = analysis.get("source_evidence");
         if (sourceEvidence != null) append(content, "Selected source code and documentation excerpts", String.valueOf(sourceEvidence), 12000);
         append(content, "Static archive/document analysis", analysis.toString(), 6000);
-        return new ProjectEvidence(abstractText, content.toString(), analysis);
+        Map<String, Object> safeAnalysis = new LinkedHashMap<>();
+        analysis.forEach((key, value) -> safeAnalysis.put(key,
+                value instanceof String text ? redactSecrets(text) : value));
+        return new ProjectEvidence(redactSecrets(abstractText), content.toString(), safeAnalysis);
     }
 
     private static String collectSourceEvidence(Path root) throws IOException {
