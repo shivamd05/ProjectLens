@@ -92,3 +92,13 @@ export const approveExcelImport = (jobId, token, corrections = {}) => adminReque
 export const cancelExcelImport = (jobId, token) => adminRequest(`/api/v1/admin/excel-imports/${jobId}/cancel`, token, { method: 'POST' })
 export const createFacultyAccount = (faculty, token) => adminRequest('/api/v1/admin/users/faculty', token, { method: 'POST', ...json(faculty) })
 export const checkProjectSimilarity = (project) => request('/api/v1/projects/similarity-checks', { method: 'POST', ...json(project) })
+
+export const fetchAllocations = () => request('/api/admin/student-allocations')
+export const fetchAllocationAccounts = () => request('/api/admin/student-allocations/accounts')
+export const createAllocation = (data) => request('/api/admin/student-allocations', { method: 'POST', ...json(data) })
+export const updateAllocation = (id, data) => request(`/api/admin/student-allocations/${id}`, { method: 'PUT', ...json(data) })
+export const deleteAllocation = (id) => request(`/api/admin/student-allocations/${id}`, { method: 'DELETE' })
+export const importAllocations = (records) => request('/api/admin/student-allocations/import', { method: 'POST', ...json({ records }) })
+export const assignGroupGuide = (group, data) => request(`/api/admin/groups/${group}/guide`, { method: 'PUT', ...json(data) })
+export const fetchMyAllocation = () => request('/api/student/my-allocation')
+export const fetchMyFacultyGroups = () => request('/api/faculty/my-groups')

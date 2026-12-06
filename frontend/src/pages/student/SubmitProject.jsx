@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import DashboardLayout from '../../components/layout/DashboardLayout'
 import { useToast } from '../../contexts/ToastContext'
-import { checkProjectSimilarity, fetchFacultyGuides, uploadProjectReport } from '../../services/api'
+import { checkProjectSimilarity, fetchFacultyGuides, fetchMyAllocation, uploadProjectReport } from '../../services/api'
 
 const sidebarItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/student/dashboard' },
@@ -29,6 +29,7 @@ export default function SubmitProject() {
   const [similarityResults, setSimilarityResults] = useState(null)
   const [similarityError, setSimilarityError] = useState('')
   const [facultyGuides, setFacultyGuides] = useState([])
+  const [allocations, setAllocations] = useState([])
   const [guidesError, setGuidesError] = useState('')
   
   const [form, setForm] = useState({
@@ -43,7 +44,17 @@ export default function SubmitProject() {
 
   useEffect(() => {
     fetchFacultyGuides().then(setFacultyGuides).catch(error => setGuidesError(error.message))
+    fetchMyAllocation().then(setAllocations).catch(() => setAllocations([]))
   }, [])
+
+  const officialYear = /^\d{4}-\d{2}$/.test(form.academicYear)
+    ? `${form.academicYear.slice(0, 5)}${form.academicYear.slice(0, 2)}${form.academicYear.slice(5)}` : form.academicYear
+  const assignedAllocation = allocations.find(row => row.academicYear === officialYear)
+  useEffect(() => {
+    if (!assignedAllocation) return
+    const guide = facultyGuides.find(item => item.id === assignedAllocation.facultyGuideId || item.name.toLowerCase() === assignedAllocation.facultyGuideName.toLowerCase())
+    if (guide) setForm(prev => prev.facultyGuide === guide.id ? prev : { ...prev, facultyGuide: guide.id })
+  }, [assignedAllocation, facultyGuides])
 
   const handleChange = (field, value) => {
     setForm(prev => ({ ...prev, [field]: value }))
@@ -237,7 +248,7 @@ export default function SubmitProject() {
                     className="w-full text-sm px-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50/50 outline-none focus:border-blue-500"
                   >
                     <option value="">Select academic year</option>
-                    {['2025-26', '2026-27', '2027-28'].map(year => <option key={year}>{year}</option>)}
+                    {['2025-26', '2026-27', '2026-2027', '2027-28'].map(year => <option key={year}>{year}</option>)}
                     <option>2023-24</option>
                   </select>
                   {errors.academicYear && <p className="text-red-500 text-xs mt-1">{errors.academicYear}</p>}
@@ -247,6 +258,7 @@ export default function SubmitProject() {
                   <select
                     value={form.facultyGuide}
                     onChange={e => handleChange('facultyGuide', e.target.value)}
+                    disabled={Boolean(assignedAllocation)}
                     className={`w-full text-sm px-3 py-2.5 rounded-xl border ${errors.facultyGuide ? 'border-red-400' : 'border-gray-200'} bg-gray-50/50 outline-none focus:border-blue-500`}
                   >
                     <option value="">Select a faculty guide</option>
@@ -255,6 +267,7 @@ export default function SubmitProject() {
                   {errors.facultyGuide && <p className="text-red-500 text-xs mt-1">{errors.facultyGuide}</p>}
                   {guidesError && <p role="alert" className="text-red-600 text-xs mt-1">Could not load faculty guides: {guidesError}</p>}
                   {!guidesError && facultyGuides.length === 0 && <p className="text-amber-700 text-xs mt-1">No faculty accounts are available yet. Ask an administrator to provision a faculty guide.</p>}
+                  {assignedAllocation && <p className="text-indigo-700 text-xs mt-1">Official allocation: Division {assignedAllocation.division}, Group {assignedAllocation.groupNumber}, Guide {assignedAllocation.facultyGuideName}.{!facultyGuides.some(item => item.id === assignedAllocation.facultyGuideId || item.name.toLowerCase() === assignedAllocation.facultyGuideName.toLowerCase()) && ' Ask an administrator to create or link this faculty account.'}</p>}
                 </div>
               </div>
             </div>

@@ -17,6 +17,7 @@ import ProjectWorkflow from './pages/faculty/ProjectWorkflow'
 
 import AdminDashboard from './pages/admin/Dashboard'
 import AdminRubrics from './pages/admin/Rubrics'
+import AdminAllocations from './pages/admin/Allocations'
 
 function App() {
   return (
@@ -56,6 +57,9 @@ function App() {
             } />
             <Route path="/admin/rubrics" element={
               <ProtectedRoute role="admin"><AdminRubrics /></ProtectedRoute>
+            } />
+            <Route path="/admin/allocations" element={
+              <ProtectedRoute role="admin"><AdminAllocations /></ProtectedRoute>
             } />
             <Route path="/admin/projects/:id" element={
               <ProtectedRoute role="admin"><ProjectWorkflow /></ProtectedRoute>

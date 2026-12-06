@@ -4,7 +4,7 @@ import { motion } from 'framer-motion'
 import { LayoutDashboard, FolderOpen, Upload, ClipboardList, MessageSquare, User, FileText, TrendingUp, Clock, CheckCircle, Eye, BarChart3, Bot, Sparkles, ArrowRight } from 'lucide-react'
 import DashboardLayout from '../../components/layout/DashboardLayout'
 import { useAuth } from '../../contexts/AuthContext'
-import { fetchProjects } from '../../services/api'
+import { fetchProjects, fetchMyAllocation } from '../../services/api'
 
 const sidebarItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/student/dashboard' },
@@ -24,9 +24,11 @@ const statusConfig = {
 export default function StudentDashboard() {
   const { user } = useAuth()
   const [projects, setProjects] = useState([])
+  const [allocations, setAllocations] = useState([])
 
   useEffect(() => {
     fetchProjects().then(setProjects).catch(() => setProjects([]))
+    fetchMyAllocation().then(setAllocations).catch(() => setAllocations([]))
   }, [user.id])
 
   const stats = [
@@ -45,6 +47,7 @@ export default function StudentDashboard() {
         </div>
       </div>
 
+      {allocations.length > 0 && <section className="card p-5 mb-6"><h2 className="font-semibold text-navy-900">Official group allocation</h2>{allocations.map(row => <div key={row.id} className="mt-2 text-sm text-gray-700"><strong>{row.academicYear}</strong> · Division {row.division} · Group {row.groupNumber} · Guide: {row.facultyGuideName}</div>)}</section>}
 
       {/* Stats */}
       {/*

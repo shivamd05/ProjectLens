@@ -6,6 +6,7 @@ import com.projectlense.api.entity.UserEntity;
 import com.projectlense.api.repository.ProjectDataRepository;
 import com.projectlense.api.repository.ProjectJsonRepository;
 import com.projectlense.api.repository.UserRepository;
+import com.projectlense.api.repository.StudentGroupAllocationRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,11 +23,14 @@ public class ProjectLifecycleService {
     private final ProjectJsonRepository projects;
     private final ProjectDataRepository projectData;
     private final UserRepository users;
+    private final StudentGroupAllocationRepository allocations;
 
-    public ProjectLifecycleService(ProjectJsonRepository projects, ProjectDataRepository projectData, UserRepository users) {
+    public ProjectLifecycleService(ProjectJsonRepository projects, ProjectDataRepository projectData, UserRepository users,
+                                   StudentGroupAllocationRepository allocations) {
         this.projects = projects;
         this.projectData = projectData;
         this.users = users;
+        this.allocations = allocations;
     }
 
     @Transactional
@@ -40,18 +44,28 @@ public class ProjectLifecycleService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Project description is too long");
         }
         String title = request.title().trim();
-        String year = request.academicYear().trim();
+        String submittedYear = request.academicYear().trim();
+        String expandedYear = submittedYear.matches("[0-9]{4}-[0-9]{2}")
+                ? submittedYear.substring(0, 5) + submittedYear.substring(0, 2) + submittedYear.substring(5) : submittedYear;
+        var assigned = allocations.findByStudentUser_Id(owner.getId()).stream()
+                .filter(row -> expandedYear.equals(row.getAcademicYear())).findFirst();
+        String year = assigned.map(row -> row.getAcademicYear()).orElse(submittedYear);
         String normalized = ProjectJsonRepository.normalize(title);
         if (projectData.existsByNormalizedTitleAndAcademicYear(normalized, year)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A project with this title already exists for the academic year");
         }
         UserEntity faculty = findFaculty(request.facultyGuide());
+        if (assigned.isPresent() && !assigned.get().getFacultyGuideName().equalsIgnoreCase(faculty.getName())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select the faculty guide assigned to your official group");
+        }
         String id = "proj-" + UUID.randomUUID().toString().replace("-", "");
         Map<String, Object> record = new LinkedHashMap<>();
         record.put("id", id); record.put("title", title); record.put("description", blankToNull(request.description()));
         record.put("department", blankToNull(request.department())); record.put("academic_year", year);
         record.put("faculty_guide", faculty.getName()); record.put("faculty_id", faculty.getId());
         record.put("student_id", owner.getId()); record.put("student_name", owner.getName());
+        assigned.ifPresent(row -> { record.put("group_number", String.valueOf(row.getGroupNumber()));
+            record.put("division", row.getDivision()); record.put("roll_number", row.getRollNumber()); });
         record.put("status", "pending_reviews"); record.put("submitted_at", Instant.now().toString());
         return projects.insert(record);
     }

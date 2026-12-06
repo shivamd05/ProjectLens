@@ -10,6 +10,7 @@ import { createExcelImport, fetchExcelImportPreview, approveExcelImport, cancelE
 const sidebarItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/admin/dashboard' },
   { icon: Award, label: 'Evaluation Rubrics', path: '/admin/rubrics' },
+  { icon: GraduationCap, label: 'Student & Group Allocation', path: '/admin/allocations' },
   { icon: Users, label: 'Users', path: '/admin/dashboard' },
   { icon: FolderOpen, label: 'Projects', path: '/admin/dashboard' },
   { icon: ClipboardCheck, label: 'Evaluations', path: '/admin/dashboard' },

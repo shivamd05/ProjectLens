@@ -4,7 +4,7 @@ import { motion } from 'framer-motion'
 import { LayoutDashboard, FolderOpen, Brain, ClipboardCheck, BarChart3, FileText, TrendingUp, Clock, CheckCircle, Eye, Users, Shield, Bot, Sparkles, ArrowRight } from 'lucide-react'
 import DashboardLayout from '../../components/layout/DashboardLayout'
 import { useAuth } from '../../contexts/AuthContext'
-import { averageAiScore, fetchProjects, formatAiScore } from '../../services/api'
+import { averageAiScore, fetchProjects, formatAiScore, fetchMyFacultyGroups } from '../../services/api'
 
 const sidebarItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/faculty/dashboard' },
@@ -24,9 +24,11 @@ const statusConfig = {
 export default function FacultyDashboard() {
   const { user } = useAuth()
   const [projects, setProjects] = useState([])
+  const [groupStudents, setGroupStudents] = useState([])
 
   useEffect(() => {
     fetchProjects().then(setProjects).catch(() => setProjects([]))
+    fetchMyFacultyGroups().then(setGroupStudents).catch(() => setGroupStudents([]))
   }, [])
 
   const stats = [
@@ -45,6 +47,7 @@ export default function FacultyDashboard() {
         </div>
       </div>
 
+      {groupStudents.length > 0 && <section className="card p-5 mb-6"><h2 className="font-semibold text-navy-900">My assigned groups</h2><div className="mt-3 grid gap-3 md:grid-cols-2">{Object.values(groupStudents.reduce((groups, row) => { const key = `${row.academicYear}|${row.division}|${row.groupNumber}`; (groups[key] ||= []).push(row); return groups }, {})).map(rows => { const first = rows[0]; const related = projects.filter(project => project.academicYear === first.academicYear && String(project.group_number || project.groupNumber) === String(first.groupNumber) && (!project.division || project.division === first.division)); return <article key={`${first.academicYear}-${first.division}-${first.groupNumber}`} className="rounded-xl border p-4"><h3 className="font-medium">Division {first.division} · Group {first.groupNumber}</h3><p className="text-xs text-gray-500">{first.academicYear}</p><p className="mt-2 text-sm text-gray-700">{rows.map(row => row.studentName).join(', ')}</p><p className="mt-2 text-xs text-gray-600">{related.length ? related.map(project => project.title).join(', ') : 'No linked project yet'}</p></article> })}</div></section>}
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">

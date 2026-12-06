@@ -1,0 +1,21 @@
+CREATE TABLE student_group_allocation (
+    allocation_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    roll_number VARCHAR(50) NOT NULL,
+    student_name VARCHAR(255) NOT NULL,
+    division VARCHAR(10) NOT NULL,
+    branch VARCHAR(100) NOT NULL,
+    academic_year VARCHAR(20) NOT NULL,
+    group_number INT NOT NULL,
+    faculty_guide_name VARCHAR(255) NOT NULL,
+    faculty_guide_id VARCHAR(36) NULL,
+    student_user_id VARCHAR(36) NULL,
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    CONSTRAINT uq_allocation_year_roll UNIQUE (academic_year, roll_number),
+    CONSTRAINT fk_allocation_faculty FOREIGN KEY (faculty_guide_id) REFERENCES users(user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_allocation_student FOREIGN KEY (student_user_id) REFERENCES users(user_id) ON DELETE SET NULL,
+    CONSTRAINT ck_allocation_group CHECK (group_number > 0),
+    INDEX ix_allocation_group (academic_year, division, group_number),
+    INDEX ix_allocation_guide (faculty_guide_id, academic_year),
+    INDEX ix_allocation_student (student_user_id)
+);

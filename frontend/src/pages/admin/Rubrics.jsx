@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Award, Plus, Save, Settings } from 'lucide-react'
+import { Award, Plus, Save, Settings, GraduationCap } from 'lucide-react'
 import DashboardLayout from '../../components/layout/DashboardLayout'
 import { useToast } from '../../contexts/ToastContext'
 import { fetchRubrics, fetchReviewStages, saveRubric, updateReviewStage } from '../../services/api'
@@ -7,6 +7,7 @@ import { fetchRubrics, fetchReviewStages, saveRubric, updateReviewStage } from '
 const sidebarItems = [
   { icon: Settings, label: 'Dashboard', path: '/admin/dashboard' },
   { icon: Award, label: 'Evaluation Rubrics', path: '/admin/rubrics' },
+  { icon: GraduationCap, label: 'Student & Group Allocation', path: '/admin/allocations' },
 ]
 
 const emptyForm = (submissionType = 'PDF') => ({

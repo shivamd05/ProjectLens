@@ -3,6 +3,7 @@ package com.projectlense.api.repository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.projectlense.api.entity.ProjectEntity;
+import com.projectlense.api.entity.ProjectMemberEntity;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,9 +48,12 @@ public class ProjectJsonRepository {
         entity.setDepartment(string(project.get("department")));
         entity.setAcademicYear(or(string(project.get("academic_year")), "2024-25"));
         entity.setFacultyCoordinator(string(project.get("faculty_guide")));
+        entity.setGroupNumber(string(project.get("group_number")));
         entity.setStatus(or(string(project.get("status")), "evaluated"));
         entity.setApiPayloadJson(write(project));
         entity.setCreatedAt(parseInstant(project.get("submitted_at")));
+        if (project.get("student_id") != null && project.get("student_name") != null)
+            entity.addMember(new ProjectMemberEntity(string(project.get("student_id")), string(project.get("student_name")), null));
         return asApiRecord(projects.save(entity));
     }
 

@@ -103,6 +103,52 @@ class ProjectApiIntegrationTest {
     }
 
     @Test
+    void allocationsRequireAdminAndPreserveGroupAndGuideRules() throws Exception {
+        String year = "2026-2027";
+        String first = mapper.writeValueAsString(Map.of("rollNumber", "BECO2627C023", "studentName", "Test Student",
+                "division", "C", "branch", "Computer Engineering", "academicYear", year,
+                "groupNumber", 43, "facultyGuideName", faculty.getName(), "facultyGuideId", faculty.getId(),
+                "studentUserId", student.getId()));
+        mvc.perform(post("/api/admin/student-allocations").with(as(student)).contentType(MediaType.APPLICATION_JSON).content(first))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/admin/student-allocations").with(as(admin)).contentType(MediaType.APPLICATION_JSON).content(first))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.groupNumber", is(43)));
+        mvc.perform(post("/api/admin/student-allocations").with(as(admin)).contentType(MediaType.APPLICATION_JSON).content(first))
+                .andExpect(status().isConflict());
+        String conflicting = mapper.writeValueAsString(Map.of("rollNumber", "BECO2627C024", "studentName", "Another Student",
+                "division", "C", "branch", "Computer Engineering", "academicYear", year,
+                "groupNumber", 43, "facultyGuideName", otherFaculty.getName()));
+        mvc.perform(post("/api/admin/student-allocations").with(as(admin)).contentType(MediaType.APPLICATION_JSON).content(conflicting))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/admin/groups/43/students").with(as(admin)).param("academicYear", year).param("division", "C"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].rollNumber", is("BECO2627C023")));
+        mvc.perform(get("/api/student/my-allocation").with(as(student)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].groupNumber", is(43)));
+        mvc.perform(get("/api/faculty/my-groups").with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].studentName", is("Test Student")));
+        String project = mapper.writeValueAsString(Map.of("title", "Allocated Project " + UUID.randomUUID(),
+                "academicYear", year, "facultyGuide", faculty.getId(), "department", "Computer Engineering"));
+        String projectResponse = mvc.perform(post("/api/projects").with(as(student))
+                .contentType(MediaType.APPLICATION_JSON).content(project))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.project.group_number", is("43")))
+                .andReturn().getResponse().getContentAsString();
+        String projectId = mapper.readTree(projectResponse).path("project").path("id").asText();
+        org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM project_members WHERE project_id = ? AND student_id = ?", Integer.class, projectId, student.getId()));
+        String validImportRow = mapper.writeValueAsString(Map.of("rollNumber", "BECO2627C099", "studentName", "Second Student",
+                "division", "C", "branch", "Computer Engineering", "academicYear", year,
+                "groupNumber", 44, "facultyGuideName", faculty.getName()));
+        mvc.perform(post("/api/admin/student-allocations/import").with(as(admin)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"records\":[" + validImportRow + "," + validImportRow.replace("BECO2627C099", "BECO2627") + "]}"))
+                .andExpect(status().isBadRequest());
+        org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM student_group_allocation WHERE roll_number = 'BECO2627C099'", Integer.class));
+        mvc.perform(post("/api/admin/student-allocations/import").with(as(admin)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"records\":[" + validImportRow + "]}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.imported", is(1)));
+    }
+
+    @Test
     void adminImportApiRequiresConfiguredTokenAndExistingImportStillWorks() throws Exception {
         mvc.perform(get("/api/v1/admin/excel-imports/missing")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/admin/excel-imports/missing").header("X-Admin-Token", "test-admin-token"))
