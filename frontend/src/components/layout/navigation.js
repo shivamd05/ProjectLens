@@ -11,6 +11,7 @@ export const portalNavigation = {
   ],
   faculty: [
     { icon: LayoutDashboard, label: 'Dashboard', path: '/faculty/dashboard' },
+    { icon: UserRoundCheck, label: 'Student approvals', path: '/faculty/student-approvals' },
     { icon: FolderOpen, label: 'Assigned Projects', path: '/faculty/projects' },
     { icon: ClipboardCheck, label: 'Progress Reviews', path: '/faculty/reviews' },
     { icon: BrainCircuit, label: 'AI Evaluations', path: '/faculty/evaluations' },

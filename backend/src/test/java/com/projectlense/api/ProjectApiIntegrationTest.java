@@ -5,10 +5,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.projectlense.api.entity.SubmissionType;
 import com.projectlense.api.entity.UserEntity;
 import com.projectlense.api.entity.AuthSessionEntity;
+import com.projectlense.api.entity.StudentGroupAllocationEntity;
+import com.projectlense.api.entity.StudentGroupApprovalEntity;
 import com.projectlense.api.repository.AuthSessionRepository;
 import com.projectlense.api.repository.EvaluationRubricRepository;
 import com.projectlense.api.repository.RubricCriterionRepository;
 import com.projectlense.api.repository.UserRepository;
+import com.projectlense.api.repository.StudentGroupAllocationRepository;
+import com.projectlense.api.repository.StudentGroupApprovalRepository;
 import com.projectlense.api.service.EvaluationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,6 +72,8 @@ class ProjectApiIntegrationTest {
     @Autowired ObjectMapper mapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired UserRepository users;
+    @Autowired StudentGroupAllocationRepository allocations;
+    @Autowired StudentGroupApprovalRepository studentApprovals;
     @Autowired AuthSessionRepository sessions;
     @Autowired EvaluationRubricRepository rubricRepository;
     @Autowired RubricCriterionRepository criterionRepository;
@@ -77,6 +83,7 @@ class ProjectApiIntegrationTest {
     private UserEntity faculty;
     private UserEntity otherFaculty;
     private UserEntity admin;
+    private static final java.util.concurrent.atomic.AtomicInteger TEST_ROLL = new java.util.concurrent.atomic.AtomicInteger(100);
 
     @BeforeEach
     void prepareUsersAndSeedRubrics() {
@@ -86,6 +93,14 @@ class ProjectApiIntegrationTest {
         otherFaculty = users.save(new UserEntity(UUID.randomUUID().toString(), "Other Faculty", "other-" + unique + "@example.test", "unused", "faculty", "Engineering"));
         admin = users.save(new UserEntity(UUID.randomUUID().toString(), "Test Admin", "admin-" + unique + "@example.test", "unused", "admin", "Administration"));
         createSession(student); createSession(faculty); createSession(otherFaculty); createSession(admin);
+        StudentGroupAllocationEntity existingGroup = new StudentGroupAllocationEntity();
+        existingGroup.setRollNumber(String.format("BECO2526C%03d", TEST_ROLL.getAndIncrement()));
+        existingGroup.setStudentName(student.getName()); existingGroup.setStudentUser(student);
+        existingGroup.setDivision("C"); existingGroup.setBranch("Engineering"); existingGroup.setAcademicYear("2025-2026");
+        existingGroup.setGroupNumber(900); existingGroup.setFacultyGuideName(faculty.getName()); existingGroup.setFacultyGuide(faculty);
+        existingGroup = allocations.save(existingGroup);
+        StudentGroupApprovalEntity approved = new StudentGroupApprovalEntity(existingGroup, student);
+        approved.decide("APPROVED"); studentApprovals.save(approved);
 
         if (jdbc.queryForObject("SELECT COUNT(*) FROM project_review_stages", Integer.class) == 0) {
             jdbc.update("INSERT INTO project_review_stages (review_name, max_marks) VALUES ('Project Review 1', 20.00), ('Project Review 2', 30.00), ('Project Review 3', 50.00)");
@@ -137,6 +152,23 @@ class ProjectApiIntegrationTest {
         mvc.perform(get("/api/projects/missing")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/projects/missing").with(as(admin)))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.detail", is("Project not found")));
+        UserEntity unassigned = users.save(new UserEntity(UUID.randomUUID().toString(), "Unassigned Student",
+                "unassigned-" + UUID.randomUUID() + "@example.test", "unused", "student", "Engineering"));
+        createSession(unassigned);
+        mvc.perform(get("/api/auth/me").with(as(unassigned))).andExpect(status().isOk());
+        mvc.perform(get("/api/student/approval-status").with(as(unassigned)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("UNASSIGNED")));
+        mvc.perform(get("/api/projects").with(as(unassigned))).andExpect(status().isForbidden());
+        mvc.perform(post("/api/auth/logout").with(as(unassigned))).andExpect(status().isNoContent());
+        StudentGroupAllocationEntity missingRequest = new StudentGroupAllocationEntity();
+        missingRequest.setRollNumber(String.format("BECO2425C%03d", TEST_ROLL.getAndIncrement()));
+        missingRequest.setStudentName(student.getName()); missingRequest.setStudentUser(student);
+        missingRequest.setDivision("C"); missingRequest.setBranch("Engineering"); missingRequest.setAcademicYear("2024-2025");
+        missingRequest.setGroupNumber(901); missingRequest.setFacultyGuideName("Unavailable Guide");
+        allocations.save(missingRequest);
+        mvc.perform(get("/api/student/approval-status").with(as(student)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("UNASSIGNED")));
+        mvc.perform(get("/api/projects").with(as(student))).andExpect(status().isForbidden());
     }
 
     @Test
@@ -159,8 +191,17 @@ class ProjectApiIntegrationTest {
                 .andExpect(status().isBadRequest());
         mvc.perform(get("/api/admin/groups/43/students").with(as(admin)).param("academicYear", year).param("division", "C"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].rollNumber", is("BECO2627C023")));
+        String queued = mvc.perform(get("/api/faculty/student-approvals").with(as(faculty)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        long queuedId = 0;
+        for (JsonNode item : mapper.readTree(queued)) {
+            if ("BECO2627C023".equals(item.path("rollNumber").asText())) queuedId = item.path("id").asLong();
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(queuedId > 0);
+        mvc.perform(post("/api/faculty/student-approvals/" + queuedId + "/approve").with(as(faculty)))
+                .andExpect(status().isOk());
         mvc.perform(get("/api/student/my-allocation").with(as(student)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].groupNumber", is(43)));
+                .andExpect(status().isOk()).andExpect(jsonPath("$[*].groupNumber", org.hamcrest.Matchers.hasItem(43)));
         mvc.perform(get("/api/faculty/my-groups").with(as(faculty)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].studentName", is("Test Student")));
         String project = mapper.writeValueAsString(Map.of("title", "Allocated Project " + UUID.randomUUID(),
@@ -183,6 +224,75 @@ class ProjectApiIntegrationTest {
         mvc.perform(post("/api/admin/student-allocations/import").with(as(admin)).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"records\":[" + validImportRow + "]}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.imported", is(1)));
+    }
+
+    @Test
+    void studentSignupLinksOfficialGroupAndOnlyAssignedGuideCanDecide() throws Exception {
+        String year = "2026-2027";
+        String roll = "BECO2627C888";
+        String allocation = mapper.writeValueAsString(Map.of("rollNumber", roll, "studentName", "New Group Student",
+                "division", "C", "branch", "Computer Engineering", "academicYear", year,
+                "groupNumber", 88, "facultyGuideName", faculty.getName(), "facultyGuideId", faculty.getId()));
+        mvc.perform(post("/api/admin/student-allocations").with(as(admin)).contentType(MediaType.APPLICATION_JSON).content(allocation))
+                .andExpect(status().isCreated());
+        String signup = mapper.writeValueAsString(Map.of("name", "New Group Student", "email", "new-group-" + UUID.randomUUID() + "@example.test",
+                "password", "StrongStudentPassword12", "department", "Computer Engineering", "rollNumber", roll, "academicYear", year));
+        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+                .content(signup.replace("New Group Student", "Wrong Student"))).andExpect(status().isBadRequest());
+        String registration = mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(signup))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.user.role", is("student")))
+                .andReturn().getResponse().getContentAsString();
+        String token = mapper.readTree(registration).path("token").asText();
+        mvc.perform(get("/api/student/approval-status").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.groupNumber", is(88)))
+                .andExpect(jsonPath("$.status", is("PENDING")));
+        mvc.perform(get("/api/student/my-allocation").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        String project = mapper.writeValueAsString(Map.of("title", "Approval gated project " + UUID.randomUUID(),
+                "academicYear", year, "facultyGuide", faculty.getId()));
+        mvc.perform(post("/api/projects").header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(project)).andExpect(status().isForbidden());
+        String response = mvc.perform(get("/api/faculty/student-approvals").with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].groupNumber", is(88)))
+                .andReturn().getResponse().getContentAsString();
+        long approvalId = mapper.readTree(response).get(0).path("id").asLong();
+        mvc.perform(get("/api/faculty/student-approvals").with(as(otherFaculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$", org.hamcrest.Matchers.empty()));
+        mvc.perform(post("/api/faculty/student-approvals/" + approvalId + "/approve").with(as(otherFaculty)))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/faculty/student-approvals/" + approvalId + "/approve").with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("APPROVED")));
+        mvc.perform(get("/api/student/my-allocation").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].groupNumber", is(88)));
+        mvc.perform(post("/api/faculty/student-approvals/" + approvalId + "/reject").with(as(faculty)))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/api/projects").header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(project)).andExpect(status().isCreated());
+
+        String rejectedRoll = "BECO2627C889";
+        mvc.perform(post("/api/admin/student-allocations").with(as(admin)).contentType(MediaType.APPLICATION_JSON)
+                .content(allocation.replace(roll, rejectedRoll).replace("New Group Student", "Rejected Group Student")))
+                .andExpect(status().isCreated());
+        String rejectedSignup = signup.replace(roll, rejectedRoll).replace("New Group Student", "Rejected Group Student")
+                .replace("new-group-", "rejected-group-");
+        String rejectedRegistration = mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(rejectedSignup))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String rejectedToken = mapper.readTree(rejectedRegistration).path("token").asText();
+        String pending = mvc.perform(get("/api/faculty/student-approvals").with(as(faculty)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        long rejectedApprovalId = mapper.readTree(pending).get(0).path("id").asLong();
+        mvc.perform(post("/api/faculty/student-approvals/" + rejectedApprovalId + "/reject").with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("REJECTED")));
+        mvc.perform(post("/api/projects").header("Authorization", "Bearer " + rejectedToken)
+                .contentType(MediaType.APPLICATION_JSON).content(project)).andExpect(status().isForbidden());
+        mvc.perform(put("/api/admin/groups/88/guide").with(as(admin)).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("academicYear", year, "division", "C",
+                        "facultyGuideName", otherFaculty.getName(), "facultyGuideId", otherFaculty.getId()))))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/faculty/student-approvals").with(as(otherFaculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status", is("PENDING")));
+        mvc.perform(post("/api/faculty/student-approvals/" + approvalId + "/approve").with(as(faculty)))
+                .andExpect(status().isForbidden());
     }
 
     @Test

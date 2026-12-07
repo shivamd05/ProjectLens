@@ -24,6 +24,7 @@ import FacultyRequests from './pages/admin/FacultyRequests'
 import AdminSettings from './pages/admin/Settings'
 import AdminAnalytics from './pages/admin/Analytics'
 import FacultyReviews from './pages/faculty/Reviews'
+import StudentApprovals from './pages/faculty/StudentApprovals'
 import PortalProjects from './pages/shared/PortalProjects'
 import PortalEvaluations from './pages/shared/PortalEvaluations'
 import PortalFeedback from './pages/shared/PortalFeedback'
@@ -66,6 +67,7 @@ function App() {
             } />
             <Route path="/faculty/projects" element={<ProtectedRoute role="faculty"><PortalProjects role="faculty" /></ProtectedRoute>} />
             <Route path="/faculty/reviews" element={<ProtectedRoute role="faculty"><FacultyReviews /></ProtectedRoute>} />
+            <Route path="/faculty/student-approvals" element={<ProtectedRoute role="faculty"><StudentApprovals /></ProtectedRoute>} />
             <Route path="/faculty/evaluations" element={<ProtectedRoute role="faculty"><PortalEvaluations role="faculty" /></ProtectedRoute>} />
             <Route path="/faculty/feedback" element={<ProtectedRoute role="faculty"><PortalFeedback role="faculty" /></ProtectedRoute>} />
             <Route path="/faculty/profile" element={<ProtectedRoute role="faculty"><PortalProfile role="faculty" /></ProtectedRoute>} />

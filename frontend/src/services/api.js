@@ -18,7 +18,7 @@ const json = (value) => ({ headers: { 'Content-Type': 'application/json' }, body
 
 export const apiLogin = (email, password) => request('/api/auth/login', { method: 'POST', ...json({ email, password }) })
 export const apiAdminLogin = (token) => request('/api/auth/admin-login', { method: 'POST', ...json({ token }) })
-export const apiRegister = (name, email, password, department) => request('/api/auth/register', { method: 'POST', ...json({ name, email, password, department }) })
+export const apiRegister = (name, email, password, department, rollNumber, academicYear) => request('/api/auth/register', { method: 'POST', ...json({ name, email, password, department, rollNumber, academicYear }) })
 export const submitFacultyAccountRequest = (details) => request('/api/auth/faculty-requests', { method: 'POST', ...json(details) })
 export const fetchFacultyAccountRequests = () => request('/api/admin/faculty-requests')
 export const decideFacultyAccountRequest = (id, decision) => request(`/api/admin/faculty-requests/${encodeURIComponent(id)}/${decision}`, { method: 'POST' })
@@ -114,4 +114,7 @@ export const deleteAllocation = (id) => request(`/api/admin/student-allocations/
 export const importAllocations = (records) => request('/api/admin/student-allocations/import', { method: 'POST', ...json({ records }) })
 export const assignGroupGuide = (group, data) => request(`/api/admin/groups/${group}/guide`, { method: 'PUT', ...json(data) })
 export const fetchMyAllocation = () => request('/api/student/my-allocation')
+export const fetchStudentApprovalStatus = () => request('/api/student/approval-status')
 export const fetchMyFacultyGroups = () => request('/api/faculty/my-groups')
+export const fetchStudentApprovals = () => request('/api/faculty/student-approvals')
+export const decideStudentApproval = (id, decision) => request(`/api/faculty/student-approvals/${encodeURIComponent(id)}/${decision}`, { method: 'POST' })

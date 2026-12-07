@@ -25,9 +25,9 @@ export function AuthProvider({ children }) {
     } catch (error) { return { success: false, error: error.message } }
   }
 
-  const register = async (name, email, password, department) => {
+  const register = async (name, email, password, department, rollNumber, academicYear) => {
     try {
-      const result = await apiRegister(name, email, password, department)
+      const result = await apiRegister(name, email, password, department, rollNumber, academicYear)
       localStorage.setItem(TOKEN_KEY, result.token)
       setUser(result.user)
       return { success: true, user: result.user }

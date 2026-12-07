@@ -22,15 +22,16 @@ import org.springframework.beans.factory.annotation.Value;
 
 @Service
 public class AuthService {
- private final UserRepository users; private final AuthSessionRepository sessions; private final PasswordEncoder passwords;
+ private final UserRepository users; private final AuthSessionRepository sessions; private final PasswordEncoder passwords; private final StudentGroupApprovalService groupApprovals;
  private final String configuredAdminToken;
  private final SecureRandom random = new SecureRandom();
- public AuthService(UserRepository users, AuthSessionRepository sessions, PasswordEncoder passwords,
-                    @Value("${projectlense.admin-token:}") String configuredAdminToken){this.users=users;this.sessions=sessions;this.passwords=passwords;this.configuredAdminToken=configuredAdminToken;}
- @Transactional public Map<String,Object> register(String name,String email,String password,String department){
+ public AuthService(UserRepository users, AuthSessionRepository sessions, PasswordEncoder passwords, StudentGroupApprovalService groupApprovals,
+                    @Value("${projectlense.admin-token:}") String configuredAdminToken){this.users=users;this.sessions=sessions;this.passwords=passwords;this.groupApprovals=groupApprovals;this.configuredAdminToken=configuredAdminToken;}
+ @Transactional public Map<String,Object> register(String name,String email,String password,String department,String rollNumber,String academicYear){
   String normalized=email.trim().toLowerCase();
   if(users.findByEmail(normalized).isPresent()) throw new ResponseStatusException(HttpStatus.CONFLICT,"Email is already registered");
   UserEntity user=users.save(new UserEntity(UUID.randomUUID().toString(),name.trim(),normalized,passwords.encode(password),"student",department==null?null:department.trim()));
+  groupApprovals.requestForNewStudent(user,rollNumber,academicYear);
   return sessionResponse(user);
  }
  @Transactional public Map<String,Object> createFaculty(String name,String email,String password,String department){

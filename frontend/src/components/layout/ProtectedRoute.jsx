@@ -1,5 +1,6 @@
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
+import StudentApprovalGate from './StudentApprovalGate'
 
 export default function ProtectedRoute({ children, role }) {
   const { user, loading } = useAuth()
@@ -20,5 +21,5 @@ export default function ProtectedRoute({ children, role }) {
     return <Navigate to={`/${user.role}/dashboard`} replace />
   }
 
-  return children
+  return role === 'student' ? <StudentApprovalGate>{children}</StudentApprovalGate> : children
 }

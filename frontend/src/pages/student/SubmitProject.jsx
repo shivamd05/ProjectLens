@@ -267,7 +267,7 @@ export default function SubmitProject() {
                   {errors.facultyGuide && <p className="text-red-500 text-xs mt-1">{errors.facultyGuide}</p>}
                   {guidesError && <p role="alert" className="text-red-600 text-xs mt-1">Could not load faculty guides: {guidesError}</p>}
                   {!guidesError && facultyGuides.length === 0 && <p className="text-amber-700 text-xs mt-1">No faculty accounts are available yet. Ask an administrator to provision a faculty guide.</p>}
-                  {assignedAllocation && <p className="text-indigo-700 text-xs mt-1">Official allocation: Division {assignedAllocation.division}, Group {assignedAllocation.groupNumber}, Guide {assignedAllocation.facultyGuideName}.{!facultyGuides.some(item => item.id === assignedAllocation.facultyGuideId || item.name.toLowerCase() === assignedAllocation.facultyGuideName.toLowerCase()) && ' Ask an administrator to create or link this faculty account.'}</p>}
+                  {assignedAllocation && <p className="text-indigo-700 text-xs mt-1">Official allocation: Division {assignedAllocation.division}, Group {assignedAllocation.groupNumber}, Guide {assignedAllocation.facultyGuideName}.{assignedAllocation.approvalStatus === 'PENDING' && ' Awaiting your faculty guide’s approval before project submission.'}{assignedAllocation.approvalStatus === 'REJECTED' && ' Your faculty guide rejected this group membership. Contact your guide or administrator.'}{!facultyGuides.some(item => item.id === assignedAllocation.facultyGuideId || item.name.toLowerCase() === assignedAllocation.facultyGuideName.toLowerCase()) && ' Ask an administrator to create or link this faculty account.'}</p>}
                 </div>
               </div>
             </div>

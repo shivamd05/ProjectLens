@@ -15,8 +15,9 @@ import java.util.*;
 public class StudentGroupAllocationService {
     private final StudentGroupAllocationRepository allocations;
     private final UserRepository users;
-    public StudentGroupAllocationService(StudentGroupAllocationRepository allocations, UserRepository users) {
-        this.allocations = allocations; this.users = users;
+    private final StudentGroupApprovalService approvals;
+    public StudentGroupAllocationService(StudentGroupAllocationRepository allocations, UserRepository users, StudentGroupApprovalService approvals) {
+        this.allocations = allocations; this.users = users; this.approvals = approvals;
     }
     @Transactional(readOnly = true)
     public List<Map<String,Object>> list() { return allocations.findAll().stream().map(this::view).toList(); }
@@ -37,12 +38,12 @@ public class StudentGroupAllocationService {
     @Transactional
     public Map<String,Object> create(AllocationRequest request) {
         StudentGroupAllocationEntity entity = new StudentGroupAllocationEntity();
-        apply(entity, request); return view(allocations.save(entity));
+        apply(entity, request); entity = allocations.save(entity); approvals.ensureRequest(entity); return view(entity);
     }
     @Transactional
     public Map<String,Object> update(long id, AllocationRequest request) {
         StudentGroupAllocationEntity entity = find(id);
-        apply(entity, request); return view(allocations.save(entity));
+        apply(entity, request); entity = allocations.save(entity); approvals.ensureRequest(entity); return view(entity);
     }
     @Transactional
     public void delete(long id) { allocations.delete(find(id)); }
@@ -69,8 +70,14 @@ public class StudentGroupAllocationService {
         List<StudentGroupAllocationEntity> members = allocations.findByAcademicYearAndDivisionAndGroupNumber(year, division, group);
         if (members.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found");
         UserEntity guide = faculty(guideName, guideId);
-        for (var member : members) { member.setFacultyGuideName(guideName.trim()); member.setFacultyGuide(guide); }
-        return allocations.saveAll(members).stream().map(this::view).toList();
+        for (var member : members) {
+            if (!Objects.equals(member.getFacultyGuide() == null ? null : member.getFacultyGuide().getId(), guide == null ? null : guide.getId()))
+                approvals.resetForGuideChange(member);
+            member.setFacultyGuideName(guideName.trim()); member.setFacultyGuide(guide);
+        }
+        List<StudentGroupAllocationEntity> saved = allocations.saveAll(members);
+        saved.forEach(approvals::ensureRequest);
+        return saved.stream().map(this::view).toList();
     }
     private void apply(StudentGroupAllocationEntity entity, AllocationRequest row) {
         validate(row);
@@ -82,12 +89,19 @@ public class StudentGroupAllocationService {
             if (!Objects.equals(existing.getId(), entity.getId()) && !existing.getFacultyGuideName().equalsIgnoreCase(row.facultyGuideName().trim()))
                 throw bad("All students in a group must have the same guide. Use the group guide action to change it.");
         }
+        UserEntity newStudent = user(row.studentUserId(), "student");
+        if (entity.getId() != null && approvals.statusFor(entity) != null
+                && !Objects.equals(entity.getStudentUser() == null ? null : entity.getStudentUser().getId(), newStudent == null ? null : newStudent.getId()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This allocation has a student approval request; its student account cannot be changed");
+        UserEntity newGuide = faculty(row.facultyGuideName(), row.facultyGuideId());
+        if (entity.getId() != null && !Objects.equals(entity.getFacultyGuide() == null ? null : entity.getFacultyGuide().getId(), newGuide == null ? null : newGuide.getId()))
+            approvals.resetForGuideChange(entity);
         entity.setRollNumber(roll); entity.setStudentName(row.studentName().trim());
         entity.setDivision(row.division().trim().toUpperCase(Locale.ROOT)); entity.setBranch(row.branch().trim());
         entity.setAcademicYear(row.academicYear().trim()); entity.setGroupNumber(row.groupNumber());
         entity.setFacultyGuideName(row.facultyGuideName().trim());
-        entity.setFacultyGuide(faculty(row.facultyGuideName(), row.facultyGuideId()));
-        entity.setStudentUser(user(row.studentUserId(), "student"));
+        entity.setFacultyGuide(newGuide);
+        entity.setStudentUser(newStudent);
     }
     private void validate(AllocationRequest row) {
         if (row == null || row.rollNumber() == null || !row.rollNumber().trim().matches("(?i)BECO[0-9]{4}[A-Z][0-9]{3}")
@@ -124,6 +138,7 @@ public class StudentGroupAllocationService {
         result.put("groupNumber", e.getGroupNumber()); result.put("facultyGuideName", e.getFacultyGuideName());
         result.put("facultyGuideId", e.getFacultyGuide() == null ? null : e.getFacultyGuide().getId());
         result.put("studentUserId", e.getStudentUser() == null ? null : e.getStudentUser().getId());
+        result.put("approvalStatus", approvals.statusFor(e));
         return result;
     }
     private static ResponseStatusException bad(String message) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, message); }

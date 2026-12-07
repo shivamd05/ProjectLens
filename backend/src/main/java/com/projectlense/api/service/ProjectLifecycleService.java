@@ -24,13 +24,15 @@ public class ProjectLifecycleService {
     private final ProjectDataRepository projectData;
     private final UserRepository users;
     private final StudentGroupAllocationRepository allocations;
+    private final StudentGroupApprovalService groupApprovals;
 
     public ProjectLifecycleService(ProjectJsonRepository projects, ProjectDataRepository projectData, UserRepository users,
-                                   StudentGroupAllocationRepository allocations) {
+                                   StudentGroupAllocationRepository allocations, StudentGroupApprovalService groupApprovals) {
         this.projects = projects;
         this.projectData = projectData;
         this.users = users;
         this.allocations = allocations;
+        this.groupApprovals = groupApprovals;
     }
 
     @Transactional
@@ -47,8 +49,13 @@ public class ProjectLifecycleService {
         String submittedYear = request.academicYear().trim();
         String expandedYear = submittedYear.matches("[0-9]{4}-[0-9]{2}")
                 ? submittedYear.substring(0, 5) + submittedYear.substring(0, 2) + submittedYear.substring(5) : submittedYear;
-        var assigned = allocations.findByStudentUser_Id(owner.getId()).stream()
-                .filter(row -> expandedYear.equals(row.getAcademicYear())).findFirst();
+        var linkedAllocations = allocations.findByStudentUser_Id(owner.getId());
+        for (var row : linkedAllocations) {
+            String approvalStatus = groupApprovals.statusFor(row);
+            if (approvalStatus != null && !"APPROVED".equals(approvalStatus))
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Your faculty guide must approve your group membership before you submit a project");
+        }
+        var assigned = linkedAllocations.stream().filter(row -> expandedYear.equals(row.getAcademicYear())).findFirst();
         String year = assigned.map(row -> row.getAcademicYear()).orElse(submittedYear);
         String normalized = ProjectJsonRepository.normalize(title);
         if (projectData.existsByNormalizedTitleAndAcademicYear(normalized, year)) {
