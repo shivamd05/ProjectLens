@@ -48,13 +48,10 @@ public class ProjectController {
     @Transactional
     public Map<String, Object> upload(@RequestParam String title,
             @RequestParam(defaultValue = "") String description,
-            @RequestParam(defaultValue = "Computer Science") String department,
-            @RequestParam(name = "academic_year") String academicYear,
-            @RequestParam(name = "faculty_guide", defaultValue = "") String facultyGuide,
             @RequestPart MultipartFile report, Authentication authentication) {
         UserEntity user = currentUser(authentication);
         if (report == null || report.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a non-empty PDF or ZIP file");
-        var request = new ProjectWorkflowDtos.ProjectCreateRequest(title, description, department, academicYear, facultyGuide);
+        var request = new ProjectWorkflowDtos.ProjectCreateRequest(title, description, null, null, null);
         Map<String, Object> project = lifecycle.create(request, user);
         Map<String, Object> submission = submissions.submit(String.valueOf(project.get("id")), report, user);
         project.put("submission", submission);

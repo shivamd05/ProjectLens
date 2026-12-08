@@ -2,11 +2,14 @@ package com.projectlense.api.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -18,6 +21,8 @@ import java.time.Duration;
 
 @Service
 public class EvaluationService {
+    private static final Logger log = LoggerFactory.getLogger(EvaluationService.class);
+    private static final int OLLAMA_EVIDENCE_CHARS = 20_000;
     private static final String SYSTEM_PROMPT = """
             You are an expert Academic Project Reviewer and University Examination Committee Member.
             Evaluate the following academic project report against the standardized 7-criteria rubric (Total 100 points).
@@ -119,6 +124,7 @@ public class EvaluationService {
     @SuppressWarnings("unchecked")
     private String callOllamaText(String prompt) {
         Map<Integer, BigDecimal> criterionLimits = rubricCriterionLimits(prompt);
+        String localPrompt = compactOllamaPrompt(prompt);
         List<Map<String, Object>> criterionVariants = new ArrayList<>();
         criterionLimits.forEach((id, maximum) -> criterionVariants.add(Map.of(
                 "type", "object",
@@ -139,11 +145,26 @@ public class EvaluationService {
                         "evaluation", evaluationSchema,
                         "overallFeedback", Map.of("type", "string")),
                 "required", List.of("evaluation", "overallFeedback"));
-        Map<String, Object> payload = Map.of("model", ollamaModel, "prompt", prompt,
+        Map<String, Object> payload = Map.of("model", ollamaModel, "prompt", localPrompt,
                 "format", format, "stream", false,
-                "options", Map.of("temperature", 0, "num_ctx", 16384, "num_predict", 4096));
-        Map<String, Object> data = ollamaHttp.post().uri(ollamaBaseUrl + "/api/generate")
-                .body(payload).retrieve().body(Map.class);
+                "options", Map.of("temperature", 0, "num_ctx", 8192, "num_predict", 3072));
+        long started = System.nanoTime();
+        log.info("Ollama rubric request started: model={}, criteria={}, promptChars={}, localPromptChars={}",
+                ollamaModel, criterionLimits.size(), prompt.length(), localPrompt.length());
+        Map<String, Object> data;
+        try {
+            data = ollamaHttp.post().uri(ollamaBaseUrl + "/api/generate")
+                    .body(payload).retrieve().body(Map.class);
+        } catch (RuntimeException e) {
+            log.warn("Ollama rubric request failed after {} seconds: {}: {}",
+                    Duration.ofNanos(System.nanoTime() - started).toSeconds(),
+                    e.getClass().getSimpleName(), e.getMessage());
+            throw e;
+        }
+        log.info("Ollama rubric request finished after {} seconds: doneReason={}, responseChars={}",
+                Duration.ofNanos(System.nanoTime() - started).toSeconds(),
+                data == null ? null : data.get("done_reason"),
+                data != null && data.get("response") instanceof String responseText ? responseText.length() : 0);
         if (data == null || !(data.get("response") instanceof String response) || response.isBlank()) {
             throw new IllegalStateException("Ollama returned no evaluation text");
         }
@@ -151,6 +172,25 @@ public class EvaluationService {
             throw new IllegalStateException("Ollama stopped because the response exceeded its output limit");
         }
         return response;
+    }
+
+    static String compactOllamaPrompt(String prompt) {
+        String marker = "Evaluation input JSON:";
+        int start = prompt.indexOf(marker);
+        if (start < 0) throw new IllegalArgumentException("Rubric evaluation input is missing");
+        try {
+            ObjectMapper mapper = new ObjectMapper();
+            ObjectNode input = (ObjectNode) mapper.readTree(prompt.substring(start + marker.length()));
+            String evidence = input.path("availableEvidence").asText("");
+            if (evidence.length() <= OLLAMA_EVIDENCE_CHARS) return prompt;
+            int half = OLLAMA_EVIDENCE_CHARS / 2;
+            input.put("availableEvidence", evidence.substring(0, half)
+                    + "\n\n[Middle of evidence omitted to fit the local model context]\n\n"
+                    + evidence.substring(evidence.length() - half));
+            return prompt.substring(0, start + marker.length()) + "\n" + mapper.writeValueAsString(input);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalArgumentException("Rubric evaluation input is not valid JSON", e);
+        }
     }
 
     static Map<Integer, BigDecimal> rubricCriterionLimits(String prompt) {

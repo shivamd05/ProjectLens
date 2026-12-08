@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Map;
+import java.util.List;
 
 @RestController
 public class AiEvaluationController {
@@ -42,6 +43,17 @@ public class AiEvaluationController {
                                       @Valid @RequestBody(required = false) ProjectWorkflowDtos.DecisionRequest request,
                                       Authentication authentication) {
         return evaluations.reject(evaluationId, request == null ? null : request.feedback(), currentUser(authentication));
+    }
+
+    @PutMapping("/api/evaluations/{evaluationId}/scores")
+    public Map<String, Object> updateScores(@PathVariable Integer evaluationId,
+            @Valid @RequestBody ProjectWorkflowDtos.AiScoreUpdateRequest request, Authentication authentication) {
+        return evaluations.updateScores(evaluationId, request, currentUser(authentication));
+    }
+
+    @GetMapping("/api/evaluations/{evaluationId}/score-history")
+    public List<Map<String, Object>> scoreHistory(@PathVariable Integer evaluationId, Authentication authentication) {
+        return evaluations.scoreHistory(evaluationId, currentUser(authentication));
     }
 
     private static UserEntity currentUser(Authentication authentication) {

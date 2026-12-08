@@ -35,8 +35,6 @@ public class StudentGroupApprovalService {
         String roll = rollNumber.trim().toUpperCase(Locale.ROOT);
         StudentGroupAllocationEntity allocation = allocations.findByAcademicYearAndRollNumber(academicYear.trim(), roll)
                 .orElseThrow(() -> bad("No group allocation was found for this roll number and academic year. Contact an administrator."));
-        if (!normalized(allocation.getStudentName()).equals(normalized(student.getName())))
-            throw bad("The student name does not match the official allocation. Contact an administrator.");
         if (allocation.getStudentUser() != null)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This group allocation is already linked to a student account");
         if (!linkGuide(allocation))
@@ -115,6 +113,8 @@ public class StudentGroupApprovalService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", approval.getId()); result.put("status", approval.getStatus());
         result.put("studentName", approval.getStudent().getName()); result.put("studentEmail", approval.getStudent().getEmail());
+        result.put("officialStudentName", row.getStudentName());
+        result.put("nameMatchesAllocation", normalized(approval.getStudent().getName()).equals(normalized(row.getStudentName())));
         result.put("rollNumber", row.getRollNumber()); result.put("academicYear", row.getAcademicYear());
         result.put("division", row.getDivision()); result.put("groupNumber", row.getGroupNumber());
         result.put("facultyGuideName", row.getFacultyGuideName());

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Award, Plus, Save, Settings, GraduationCap } from 'lucide-react'
 import DashboardLayout from '../../components/layout/DashboardLayout'
 import { useToast } from '../../contexts/ToastContext'
-import { fetchRubrics, fetchReviewStages, saveRubric, updateReviewStage } from '../../services/api'
+import { fetchRubrics, fetchReviewStages, saveRubric } from '../../services/api'
 
 const sidebarItems = [
   { icon: Settings, label: 'Dashboard', path: '/admin/dashboard' },
@@ -26,8 +26,6 @@ export default function Rubrics() {
   const { addToast } = useToast()
   const [rubrics, setRubrics] = useState([])
   const [stages, setStages] = useState([])
-  const [stageMarks, setStageMarks] = useState({})
-  const [stageBusy, setStageBusy] = useState('')
   const [typeFilter, setTypeFilter] = useState('PDF')
   const [editingId, setEditingId] = useState(null)
   const [form, setForm] = useState(emptyForm())
@@ -38,7 +36,6 @@ export default function Rubrics() {
     const [items, stageItems] = await Promise.all([fetchRubrics(), fetchReviewStages()])
     setRubrics(items)
     setStages(stageItems)
-    setStageMarks(Object.fromEntries(stageItems.map(stage => [stage.id, String(stage.maxMarks)])))
     const pick = items.find(item => item.id === preferredId) || items.find(item => item.submissionType === typeFilter && item.active) || items.find(item => item.submissionType === typeFilter)
     if (pick) { setEditingId(pick.id); setForm(fromRubric(pick)) }
     else { setEditingId(null); setForm(emptyForm(typeFilter)) }
@@ -68,17 +65,6 @@ export default function Rubrics() {
 
   const startNewRubric = () => { setEditingId(null); setForm(emptyForm(typeFilter)) }
 
-  const saveStage = async (stage) => {
-    setStageBusy(String(stage.id))
-    try {
-      const updated = await updateReviewStage(stage.id, stageMarks[stage.id])
-      setStages(current => current.map(item => item.id === updated.id ? updated : item))
-      setStageMarks(current => ({ ...current, [updated.id]: String(updated.maxMarks) }))
-      addToast(`${stage.name} maximum updated.`, 'success')
-    } catch (error) { addToast(error.message, 'error') }
-    finally { setStageBusy('') }
-  }
-
   const persist = async (event) => {
     event.preventDefault()
     if (Math.abs(criteriaTotal - Number(form.totalMarks)) > 0.0001) {
@@ -107,7 +93,7 @@ export default function Rubrics() {
 
     <section className="card mb-6 p-5"><h2 className="mb-3 text-sm font-semibold text-navy-900">Saved {typeFilter} versions</h2>{loading ? <p className="text-sm text-gray-500">Loading rubrics…</p> : shownRubrics.length === 0 ? <p className="text-sm text-gray-500">No {typeFilter} rubric has been created.</p> : <div className="flex flex-wrap gap-2">{shownRubrics.map(item => <button type="button" key={item.id} onClick={() => { setEditingId(item.id); setForm(fromRubric(item)) }} className={`rounded-lg border px-3 py-2 text-left text-xs ${editingId === item.id ? 'border-indigo-400 bg-indigo-50' : 'border-gray-200 bg-white'}`}><span className="block font-semibold text-gray-800">{item.name} · v{item.version}</span><span className={`${item.active ? 'text-emerald-700' : 'text-gray-500'}`}>{item.active ? 'Active' : 'Inactive'} · {item.totalMarks} marks</span></button>)}</div>}</section>
 
-    <section className="card mb-6 p-5"><div className="mb-3"><h2 className="text-sm font-semibold text-navy-900">Progress review score limits</h2><p className="mt-1 text-xs text-gray-500">These provisional stage limits are independent of the final 100-mark AI rubric.</p></div><div className="grid gap-3 md:grid-cols-3">{stages.map(stage => <div key={stage.id} className="rounded-xl border border-gray-100 p-3"><label className="block text-xs font-semibold text-gray-700">{stage.name}<span className="mt-2 flex gap-2"><input type="number" min="0.01" step="0.01" value={stageMarks[stage.id] ?? ''} onChange={event => setStageMarks(current => ({ ...current, [stage.id]: event.target.value }))} className="min-w-0 flex-1 rounded-lg border border-gray-200 px-3 py-2 text-sm font-normal" /><button type="button" disabled={stageBusy !== '' || !stageMarks[stage.id]} onClick={() => saveStage(stage)} className="rounded-lg bg-gray-100 px-3 text-xs font-semibold text-gray-700 disabled:opacity-50">{stageBusy === String(stage.id) ? 'Saving…' : 'Save'}</button></span></label></div>)}</div></section>
+    <section className="card mb-6 p-5"><div className="mb-3"><h2 className="text-sm font-semibold text-navy-900">Official group review rubrics</h2><p className="mt-1 text-xs text-gray-500">Review I and II are 15 marks each; combined Review III & IV is 20 marks. Criteria below come from the database and completed marks contribute to the final score.</p></div><div className="grid gap-3 lg:grid-cols-3">{stages.map(stage => <div key={stage.id} className="rounded-xl border border-gray-100 p-4 text-sm font-semibold text-gray-700"><div className="flex items-center justify-between gap-2"><span>{stage.name}</span><span className="text-indigo-700">{stage.maxMarks} marks</span></div><ol className="mt-3 space-y-2 text-xs font-normal text-gray-600">{(stage.criteria || []).map(item => <li key={item.id} className="flex justify-between gap-3 border-t pt-2"><span>{item.name}</span><strong className="shrink-0">{item.maxMarks}</strong></li>)}</ol></div>)}</div></section>
 
     <form onSubmit={persist} className="card space-y-5 p-6">
       <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold text-navy-900">{editingId ? `Edit version ${rubrics.find(item => item.id === editingId)?.version || ''}` : 'Create rubric version'}</h2>{editingId && <label className="flex items-center gap-2 text-sm text-gray-600"><input type="checkbox" checked={form.active} onChange={event => setForm(current => ({ ...current, active: event.target.checked }))} />Active version</label>}</div>

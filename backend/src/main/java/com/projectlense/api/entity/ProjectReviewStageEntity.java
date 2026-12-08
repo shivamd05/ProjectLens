@@ -24,10 +24,13 @@ public class ProjectReviewStageEntity {
     @NotNull @DecimalMin("0.01") @Digits(integer = 3, fraction = 2)
     @Column(name = "max_marks", nullable = false, precision = 5, scale = 2)
     private BigDecimal maxMarks;
+    @Column(name = "is_active", nullable = false)
+    private boolean active = true;
 
     protected ProjectReviewStageEntity() {}
     public Integer getId() { return id; }
     public String getName() { return name; }
     public BigDecimal getMaxMarks() { return maxMarks; }
     public void setMaxMarks(BigDecimal maxMarks) { this.maxMarks = maxMarks; }
+    public boolean isActive() { return active; }
 }

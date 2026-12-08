@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.*;
 
@@ -19,22 +20,25 @@ public class AiEvaluationPersistenceService {
     private final EvaluationRubricRepository rubrics;
     private final RubricCriterionRepository criteria;
     private final UserRepository users;
+    private final AiEvaluationScoreEditRepository scoreEdits;
 
     public AiEvaluationPersistenceService(AiEvaluationRepository evaluations, ProjectDataRepository projects,
                                           ProjectSubmissionRepository submissions, EvaluationRubricRepository rubrics,
-                                          RubricCriterionRepository criteria, UserRepository users) {
+                                          RubricCriterionRepository criteria, UserRepository users,
+                                          AiEvaluationScoreEditRepository scoreEdits) {
         this.evaluations = evaluations;
         this.projects = projects;
         this.submissions = submissions;
         this.rubrics = rubrics;
         this.criteria = criteria;
         this.users = users;
+        this.scoreEdits = scoreEdits;
     }
 
     @Transactional
     public Integer pendingId(String projectId, Integer submissionId, Integer rubricId) {
         Optional<AiEvaluationEntity> latest = evaluations.findFirstBySubmission_IdAndRubric_IdOrderByEvaluatedAtDesc(submissionId, rubricId);
-        if (latest.isPresent() && latest.get().getStatus() != EvaluationStatus.REJECTED) return latest.get().getId();
+        if (latest.isPresent() && latest.get().getStatus() == EvaluationStatus.PENDING) return latest.get().getId();
         AiEvaluationEntity entity = new AiEvaluationEntity();
         entity.setProject(projects.getReferenceById(projectId));
         entity.setSubmission(submissions.getReferenceById(submissionId));
@@ -46,6 +50,7 @@ public class AiEvaluationPersistenceService {
 
     @Transactional
     public Map<String, Object> complete(Integer evaluationId, Integer submissionId, BigDecimal total,
+                                        BigDecimal reviewTotal,
                                         String overallFeedback, List<CriterionResult> results) {
         AiEvaluationEntity evaluation = evaluations.findById(evaluationId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI evaluation not found"));
@@ -59,6 +64,12 @@ public class AiEvaluationPersistenceService {
             evaluation.addDetail(detail);
         }
         evaluation.setTotalMarks(total);
+        evaluation.setGeneratedTotalMarks(total);
+        evaluation.setReviewMarks(reviewTotal);
+        evaluation.setReviewMaximumMarks(BigDecimal.valueOf(50));
+        evaluation.setFinalMarks(total.add(reviewTotal).multiply(BigDecimal.valueOf(100))
+                .divide(evaluation.getRubric().getTotalMarks().add(BigDecimal.valueOf(50)), 2, RoundingMode.HALF_UP));
+        evaluation.setGeneratedFinalMarks(evaluation.getFinalMarks());
         evaluation.setOverallFeedback(overallFeedback);
         evaluation.setStatus(EvaluationStatus.COMPLETED);
         evaluation.getProject().setStatus("evaluated");
@@ -74,6 +85,20 @@ public class AiEvaluationPersistenceService {
         ProjectSubmissionEntity submission = submissions.findById(submissionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project submission not found"));
         submission.setStatus(status);
+    }
+
+    @Transactional
+    public void invalidateForReviewChange(String projectId) {
+        Optional<AiEvaluationEntity> latest = evaluations.findFirstByProject_IdOrderByEvaluatedAtDesc(projectId);
+        if (latest.isEmpty()) return;
+        AiEvaluationEntity previous = latest.get();
+        if (previous.getStatus() != EvaluationStatus.COMPLETED && previous.getStatus() != EvaluationStatus.APPROVED) return;
+        AiEvaluationEntity pending = new AiEvaluationEntity();
+        pending.setProject(previous.getProject()); pending.setSubmission(previous.getSubmission());
+        pending.setRubric(previous.getRubric()); pending.setStatus(EvaluationStatus.PENDING);
+        pending.setTotalMarks(BigDecimal.ZERO);
+        evaluations.saveAndFlush(pending);
+        previous.getProject().setStatus("under_review");
     }
 
     @Transactional(readOnly = true)
@@ -93,11 +118,76 @@ public class AiEvaluationPersistenceService {
     }
 
     @Transactional
+    public Map<String, Object> updateScores(Integer evaluationId, String facultyId,
+            BigDecimal aiScore, BigDecimal finalScore, String reason) {
+        AiEvaluationEntity evaluation = evaluations.findById(evaluationId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI evaluation not found"));
+        if (evaluation.getStatus() != EvaluationStatus.COMPLETED || evaluation.getFinalMarks() == null)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Scores can be edited only before faculty approval or rejection");
+        Integer latestId = evaluations.findFirstByProject_IdOrderByEvaluatedAtDesc(evaluation.getProject().getId())
+                .map(AiEvaluationEntity::getId).orElse(null);
+        if (!evaluationId.equals(latestId))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only the latest AI recommendation can be edited");
+        Integer latestSubmissionId = submissions.findFirstByProject_IdOrderBySubmissionDateDesc(evaluation.getProject().getId())
+                .map(ProjectSubmissionEntity::getId).orElse(null);
+        if (!evaluation.getSubmission().getId().equals(latestSubmissionId))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A newer submission must be evaluated first");
+        validateScore(aiScore, evaluation.getRubric().getTotalMarks(), "AI score");
+        validateScore(finalScore, BigDecimal.valueOf(100), "Final score");
+        if (evaluation.getTotalMarks().compareTo(aiScore) == 0 && evaluation.getFinalMarks().compareTo(finalScore) == 0)
+            return toMap(evaluation);
+        if (reason == null || reason.isBlank() || reason.trim().length() > 1000)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a reason of at most 1000 characters for changing scores");
+        UserEntity faculty = users.findById(facultyId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Faculty account not found"));
+        AiEvaluationScoreEditEntity edit = new AiEvaluationScoreEditEntity();
+        edit.setEvaluation(evaluation); edit.setOldAiMarks(evaluation.getTotalMarks()); edit.setNewAiMarks(aiScore);
+        edit.setOldFinalMarks(evaluation.getFinalMarks()); edit.setNewFinalMarks(finalScore);
+        edit.setReason(reason.trim()); edit.setUpdatedBy(faculty); edit.setUpdatedAt(Instant.now());
+        evaluation.setTotalMarks(aiScore); evaluation.setFinalMarks(finalScore);
+        evaluation.setScoreAdjustmentReason(reason.trim()); evaluation.setScoreAdjustedBy(faculty);
+        evaluation.setScoreAdjustedAt(edit.getUpdatedAt());
+        scoreEdits.save(edit);
+        return toMap(evaluations.saveAndFlush(evaluation));
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> scoreHistory(Integer evaluationId) {
+        if (!evaluations.existsById(evaluationId))
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "AI evaluation not found");
+        return scoreEdits.findByEvaluation_IdOrderByUpdatedAtDescIdDesc(evaluationId).stream().map(edit -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", edit.getId()); row.put("oldAiMarks", edit.getOldAiMarks());
+            row.put("newAiMarks", edit.getNewAiMarks()); row.put("oldFinalMarks", edit.getOldFinalMarks());
+            row.put("newFinalMarks", edit.getNewFinalMarks()); row.put("reason", edit.getReason());
+            row.put("updatedBy", edit.getUpdatedBy().getName()); row.put("updatedAt", edit.getUpdatedAt());
+            return row;
+        }).toList();
+    }
+
+    private static void validateScore(BigDecimal value, BigDecimal maximum, String label) {
+        if (value == null || value.signum() < 0 || value.compareTo(maximum) > 0
+                || value.stripTrailingZeros().scale() > 2)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    label + " must be between 0 and " + maximum + " with at most two decimal places");
+    }
+
+    @Transactional
     public Map<String, Object> decide(Integer evaluationId, String userId, boolean approve, String feedback) {
         AiEvaluationEntity evaluation = evaluations.findById(evaluationId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI evaluation not found"));
         if (evaluation.getStatus() != EvaluationStatus.COMPLETED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a completed AI recommendation can be approved or rejected");
+        }
+        if (evaluation.getFinalMarks() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Complete the three official group review sheets and generate a new evaluation first");
+        }
+        Integer latestEvaluationId = evaluations.findFirstByProject_IdOrderByEvaluatedAtDesc(evaluation.getProject().getId())
+                .map(AiEvaluationEntity::getId).orElse(null);
+        if (!evaluation.getId().equals(latestEvaluationId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "A newer group review or AI evaluation exists; generate and decide on the latest recommendation");
         }
         Integer latestSubmissionId = submissions.findFirstByProject_IdOrderBySubmissionDateDesc(evaluation.getProject().getId())
                 .map(ProjectSubmissionEntity::getId).orElse(null);
@@ -127,6 +217,16 @@ public class AiEvaluationPersistenceService {
         out.put("submissionId", evaluation.getSubmission().getId()); out.put("submissionType", evaluation.getSubmission().getSubmissionType());
         out.put("rubricId", evaluation.getRubric().getId()); out.put("rubricName", evaluation.getRubric().getName());
         out.put("totalMarks", evaluation.getTotalMarks()); out.put("maximumMarks", evaluation.getRubric().getTotalMarks());
+        out.put("generatedTotalMarks", evaluation.getGeneratedTotalMarks());
+        out.put("reviewMarks", evaluation.getReviewMarks()); out.put("reviewMaximumMarks", evaluation.getReviewMaximumMarks());
+        out.put("finalMarks", evaluation.getFinalMarks()); out.put("finalMaximumMarks", 100);
+        out.put("generatedFinalMarks", evaluation.getGeneratedFinalMarks());
+        out.put("suggestedFinalMarks", evaluation.getReviewMarks() == null ? null
+                : evaluation.getTotalMarks().add(evaluation.getReviewMarks()).multiply(BigDecimal.valueOf(100))
+                .divide(evaluation.getRubric().getTotalMarks().add(BigDecimal.valueOf(50)), 2, RoundingMode.HALF_UP));
+        out.put("scoreAdjustmentReason", evaluation.getScoreAdjustmentReason());
+        out.put("scoreAdjustedBy", evaluation.getScoreAdjustedBy() == null ? null : evaluation.getScoreAdjustedBy().getName());
+        out.put("scoreAdjustedAt", evaluation.getScoreAdjustedAt());
         out.put("overallFeedback", evaluation.getOverallFeedback()); out.put("status", evaluation.getStatus());
         out.put("evaluatedAt", evaluation.getEvaluatedAt());
         out.put("approvedBy", evaluation.getApprovedBy() == null ? null : Map.of("id", evaluation.getApprovedBy().getId(), "name", evaluation.getApprovedBy().getName()));

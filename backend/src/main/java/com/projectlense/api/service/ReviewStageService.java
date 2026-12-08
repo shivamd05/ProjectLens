@@ -17,19 +17,32 @@ import java.util.Map;
 public class ReviewStageService {
     private final ProjectReviewStageRepository stages;
     private final ProjectReviewRepository reviews;
+    private final com.projectlense.api.repository.ProjectReviewCriterionRepository criteria;
 
-    public ReviewStageService(ProjectReviewStageRepository stages, ProjectReviewRepository reviews) {
+    public ReviewStageService(ProjectReviewStageRepository stages, ProjectReviewRepository reviews,
+                              com.projectlense.api.repository.ProjectReviewCriterionRepository criteria) {
         this.stages = stages;
         this.reviews = reviews;
+        this.criteria = criteria;
     }
 
     @Transactional(readOnly = true)
-    public List<Map<String, Object>> list() { return stages.findAllByOrderByIdAsc().stream().map(ReviewStageService::toMap).toList(); }
+    public List<Map<String, Object>> list() { return stages.findAllByOrderByIdAsc().stream().filter(ProjectReviewStageEntity::isActive).map(this::toMap).toList(); }
 
     @Transactional
     public Map<String, Object> update(Integer id, ProjectWorkflowDtos.ReviewStageUpdateRequest request) {
         ProjectReviewStageEntity stage = stages.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Review stage not found"));
+        if (!stage.isActive()) throw new ResponseStatusException(HttpStatus.CONFLICT, "Review stage is inactive");
+        var rubric = criteria.findByStage_IdOrderByDisplayOrderAsc(id);
+        if (!rubric.isEmpty()) {
+            var officialMaximum = rubric.stream().map(com.projectlense.api.entity.ProjectReviewCriterionEntity::getMaxMarks)
+                    .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+            if (request.maxMarks().compareTo(officialMaximum) != 0)
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Review maximum must equal its criterion maximums: " + officialMaximum);
+            return toMap(stage);
+        }
         boolean wouldInvalidateExisting = reviews.findAll().stream()
                 .filter(r -> r.getStage().getId().equals(id))
                 .anyMatch(r -> r.getMarksObtained().compareTo(request.maxMarks()) > 0);
@@ -39,9 +52,12 @@ public class ReviewStageService {
         return toMap(stages.save(stage));
     }
 
-    private static Map<String, Object> toMap(ProjectReviewStageEntity stage) {
+    private Map<String, Object> toMap(ProjectReviewStageEntity stage) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", stage.getId()); out.put("name", stage.getName()); out.put("maxMarks", stage.getMaxMarks());
+        out.put("criteria", criteria.findByStage_IdOrderByDisplayOrderAsc(stage.getId()).stream().map(criterion ->
+                Map.of("id", criterion.getId(), "name", criterion.getName(),
+                        "maxMarks", criterion.getMaxMarks(), "displayOrder", criterion.getDisplayOrder())).toList());
         return out;
     }
 }

@@ -73,6 +73,19 @@ export const uploadProjectSubmission = (projectId, file) => {
 }
 export const fetchProjectSubmissions = (projectId) => request(`/api/projects/${encodeURIComponent(projectId)}/submissions`)
 export const fetchProjectReviews = (projectId) => request(`/api/projects/${encodeURIComponent(projectId)}/reviews`)
+export const fetchProjectReviewSummary = (projectId) => request(`/api/projects/${encodeURIComponent(projectId)}/reviews/summary`)
+export const fetchProjectReviewHistory = (projectId, recordId) => request(`/api/projects/${encodeURIComponent(projectId)}/reviews/${recordId}/history`)
+export async function downloadProjectReviewSheet(projectId, recordId) {
+  const token = localStorage.getItem(TOKEN_KEY)
+  const response = await fetch(`${API_BASE_URL}/api/projects/${encodeURIComponent(projectId)}/reviews/${recordId}/sheet`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  })
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}))
+    throw new Error(error.detail || `Could not export review sheet (${response.status})`)
+  }
+  return response.blob()
+}
 export const saveProjectReview = (projectId, review, recordId) => request(
   `/api/projects/${encodeURIComponent(projectId)}/reviews${recordId ? `/${recordId}` : ''}`,
   { method: recordId ? 'PUT' : 'POST', ...json(review) },
@@ -81,6 +94,8 @@ export const requestAiEvaluation = (projectId) => request(`/api/projects/${encod
 export const fetchProjectEvaluation = (projectId) => request(`/api/projects/${encodeURIComponent(projectId)}/evaluation`)
 export const approveAiEvaluation = (evaluationId, feedback = '') => request(`/api/evaluations/${evaluationId}/approve`, { method: 'POST', ...json({ feedback }) })
 export const rejectAiEvaluation = (evaluationId, feedback = '') => request(`/api/evaluations/${evaluationId}/reject`, { method: 'POST', ...json({ feedback }) })
+export const updateAiEvaluationScores = (evaluationId, aiScore, finalScore, reason) => request(`/api/evaluations/${evaluationId}/scores`, { method: 'PUT', ...json({ aiScore, finalScore, reason }) })
+export const fetchAiEvaluationScoreHistory = (evaluationId) => request(`/api/evaluations/${evaluationId}/score-history`)
 
 export const fetchRubrics = () => request('/api/rubrics')
 export const saveRubric = (rubric, id) => request(id ? `/api/rubrics/${id}` : '/api/rubrics', {

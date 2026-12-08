@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import DashboardLayout from '../../components/layout/DashboardLayout'
 import { useToast } from '../../contexts/ToastContext'
-import { checkProjectSimilarity, fetchFacultyGuides, fetchMyAllocation, uploadProjectReport } from '../../services/api'
+import { checkProjectSimilarity, fetchMyAllocation, uploadProjectReport } from '../../services/api'
 
 const sidebarItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/student/dashboard' },
@@ -28,33 +28,23 @@ export default function SubmitProject() {
   const [similarityBusy, setSimilarityBusy] = useState(false)
   const [similarityResults, setSimilarityResults] = useState(null)
   const [similarityError, setSimilarityError] = useState('')
-  const [facultyGuides, setFacultyGuides] = useState([])
   const [allocations, setAllocations] = useState([])
-  const [guidesError, setGuidesError] = useState('')
+  const [allocationLoading, setAllocationLoading] = useState(true)
+  const [allocationError, setAllocationError] = useState('')
   
   const [form, setForm] = useState({
     title: '',
     description: '',
-    department: 'Computer Engineering',
-    academicYear: '',
-    facultyGuide: '',
   })
   
   const [errors, setErrors] = useState({})
 
   useEffect(() => {
-    fetchFacultyGuides().then(setFacultyGuides).catch(error => setGuidesError(error.message))
-    fetchMyAllocation().then(setAllocations).catch(() => setAllocations([]))
+    fetchMyAllocation().then(setAllocations).catch(error => setAllocationError(error.message)).finally(() => setAllocationLoading(false))
   }, [])
 
-  const officialYear = /^\d{4}-\d{2}$/.test(form.academicYear)
-    ? `${form.academicYear.slice(0, 5)}${form.academicYear.slice(0, 2)}${form.academicYear.slice(5)}` : form.academicYear
-  const assignedAllocation = allocations.find(row => row.academicYear === officialYear)
-  useEffect(() => {
-    if (!assignedAllocation) return
-    const guide = facultyGuides.find(item => item.id === assignedAllocation.facultyGuideId || item.name.toLowerCase() === assignedAllocation.facultyGuideName.toLowerCase())
-    if (guide) setForm(prev => prev.facultyGuide === guide.id ? prev : { ...prev, facultyGuide: guide.id })
-  }, [assignedAllocation, facultyGuides])
+  const assignedAllocation = [...allocations].sort((a, b) => b.academicYear.localeCompare(a.academicYear))[0]
+  const allocationConflict = Boolean(assignedAllocation && allocations.filter(row => row.academicYear === assignedAllocation.academicYear).length > 1)
 
   const handleChange = (field, value) => {
     setForm(prev => ({ ...prev, [field]: value }))
@@ -95,8 +85,8 @@ export default function SubmitProject() {
     const errs = {}
     if (!form.title.trim()) errs.title = 'Project title is required'
     if (!form.description.trim()) errs.description = 'Description is required'
-    if (!form.academicYear) errs.academicYear = 'Academic year is required'
-    if (!form.facultyGuide) errs.facultyGuide = 'Select an assigned faculty guide'
+    if (!assignedAllocation) errs.allocation = 'Your account needs an official group allocation before submitting'
+    if (allocationConflict) errs.allocation = 'Multiple current group allocations are linked to your account. Contact an administrator.'
     if (!selectedFile) errs.file = `Please upload your project ${uploadMode.toUpperCase()} file`
     setErrors(errs)
     return Object.keys(errs).length === 0
@@ -115,9 +105,6 @@ export default function SubmitProject() {
       const data = new FormData()
       data.append('title', form.title.trim())
       data.append('description', form.description.trim())
-      data.append('department', form.department)
-      data.append('academic_year', form.academicYear)
-      data.append('faculty_guide', form.facultyGuide)
       data.append('report', selectedFile)
       const { project } = await uploadProjectReport(data)
       setLoading(false)
@@ -143,7 +130,7 @@ export default function SubmitProject() {
         <div className="mb-6">
           <h1 className="text-2xl font-bold text-navy-900">Submit Project for AI Evaluation</h1>
           <p className="text-gray-500 text-sm mt-1">
-            Choose a <strong>PDF Report</strong> or <strong>ZIP Project Archive</strong>. AI evaluation begins after all three faculty progress reviews.
+            Choose a <strong>PDF Report</strong> or <strong>ZIP Project Archive</strong>. AI evaluation begins after all three group reviews.
           </p>
         </div>
 
@@ -226,50 +213,14 @@ export default function SubmitProject() {
                 </div>}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">Department</label>
-                  <select
-                    value={form.department}
-                    onChange={e => handleChange('department', e.target.value)}
-                    className="w-full text-sm px-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50/50 outline-none focus:border-blue-500"
-                  >
-                    <option>Computer Engineering</option>
-                    <option>Information Technology</option>
-                    <option>Electronics & Comm.</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">Academic Year</label>
-                  <select
-                    required
-                    value={form.academicYear}
-                    onChange={e => handleChange('academicYear', e.target.value)}
-                    className="w-full text-sm px-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50/50 outline-none focus:border-blue-500"
-                  >
-                    <option value="">Select academic year</option>
-                    {['2025-26', '2026-27', '2026-2027', '2027-28'].map(year => <option key={year}>{year}</option>)}
-                    <option>2023-24</option>
-                  </select>
-                  {errors.academicYear && <p className="text-red-500 text-xs mt-1">{errors.academicYear}</p>}
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">Faculty Guide *</label>
-                  <select
-                    value={form.facultyGuide}
-                    onChange={e => handleChange('facultyGuide', e.target.value)}
-                    disabled={Boolean(assignedAllocation)}
-                    className={`w-full text-sm px-3 py-2.5 rounded-xl border ${errors.facultyGuide ? 'border-red-400' : 'border-gray-200'} bg-gray-50/50 outline-none focus:border-blue-500`}
-                  >
-                    <option value="">Select a faculty guide</option>
-                    {facultyGuides.map(guide => <option key={guide.id} value={guide.id}>{guide.name}{guide.department ? ` · ${guide.department}` : ''}</option>)}
-                  </select>
-                  {errors.facultyGuide && <p className="text-red-500 text-xs mt-1">{errors.facultyGuide}</p>}
-                  {guidesError && <p role="alert" className="text-red-600 text-xs mt-1">Could not load faculty guides: {guidesError}</p>}
-                  {!guidesError && facultyGuides.length === 0 && <p className="text-amber-700 text-xs mt-1">No faculty accounts are available yet. Ask an administrator to provision a faculty guide.</p>}
-                  {assignedAllocation && <p className="text-indigo-700 text-xs mt-1">Official allocation: Division {assignedAllocation.division}, Group {assignedAllocation.groupNumber}, Guide {assignedAllocation.facultyGuideName}.{assignedAllocation.approvalStatus === 'PENDING' && ' Awaiting your faculty guide’s approval before project submission.'}{assignedAllocation.approvalStatus === 'REJECTED' && ' Your faculty guide rejected this group membership. Contact your guide or administrator.'}{!facultyGuides.some(item => item.id === assignedAllocation.facultyGuideId || item.name.toLowerCase() === assignedAllocation.facultyGuideName.toLowerCase()) && ' Ask an administrator to create or link this faculty account.'}</p>}
-                </div>
-              </div>
+              <p className="rounded-xl bg-indigo-50 px-4 py-3 text-sm text-indigo-800">
+                {allocationLoading ? 'Loading your official group allocation…' : allocationConflict
+                  ? 'Multiple current group allocations are linked to your account. Contact an administrator.' : assignedAllocation
+                  ? `This project will be sent to ${assignedAllocation.facultyGuideName}, the guide assigned to your group ${assignedAllocation.groupNumber}.`
+                  : 'No official group allocation is linked to your account. Contact an administrator before submitting.'}
+              </p>
+              {allocationError && <p role="alert" className="text-sm text-red-600">Could not load your group allocation: {allocationError}</p>}
+              {errors.allocation && <p role="alert" className="text-sm text-red-600">{errors.allocation}</p>}
             </div>
           </div>
 
@@ -290,8 +241,8 @@ export default function SubmitProject() {
             </h2>
             <p className="text-xs text-gray-500 mb-4">
               {uploadMode === 'pdf'
-                ? 'Your report will be stored securely and evaluated after the three faculty progress reviews.'
-                : 'Your archive will be stored securely and inspected after the three faculty progress reviews.'}
+                ? 'Your report will be stored securely and evaluated after the three group reviews.'
+                : 'Your archive will be stored securely and inspected after the three group reviews.'}
             </p>
 
             {selectedFile ? (
@@ -352,7 +303,7 @@ export default function SubmitProject() {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || allocationLoading || !assignedAllocation || allocationConflict || Boolean(allocationError)}
               className="btn-primary w-full sm:w-auto flex items-center justify-center gap-2 text-sm disabled:opacity-70"
             >
               {loading ? (

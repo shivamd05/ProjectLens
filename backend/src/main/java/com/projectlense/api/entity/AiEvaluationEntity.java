@@ -37,6 +37,23 @@ public class AiEvaluationEntity {
     @Column(name = "total_marks", nullable = false, precision = 5, scale = 2)
     private BigDecimal totalMarks = BigDecimal.ZERO;
 
+    @Column(name = "review_marks", precision = 6, scale = 2)
+    private BigDecimal reviewMarks;
+    @Column(name = "review_maximum_marks", precision = 6, scale = 2)
+    private BigDecimal reviewMaximumMarks;
+    @Column(name = "final_marks", precision = 6, scale = 2)
+    private BigDecimal finalMarks;
+    @Column(name = "generated_total_marks", precision = 5, scale = 2)
+    private BigDecimal generatedTotalMarks;
+    @Column(name = "generated_final_marks", precision = 6, scale = 2)
+    private BigDecimal generatedFinalMarks;
+    @Column(name = "score_adjustment_reason", length = 1000)
+    private String scoreAdjustmentReason;
+    @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "score_adjusted_by")
+    private UserEntity scoreAdjustedBy;
+    @Column(name = "score_adjusted_at")
+    private Instant scoreAdjustedAt;
+
     @Column(name = "overall_feedback", columnDefinition = "TEXT")
     private String overallFeedback;
 
@@ -79,6 +96,22 @@ public class AiEvaluationEntity {
     public void setRubric(EvaluationRubricEntity rubric) { this.rubric = rubric; }
     public BigDecimal getTotalMarks() { return totalMarks; }
     public void setTotalMarks(BigDecimal totalMarks) { this.totalMarks = totalMarks; }
+    public BigDecimal getReviewMarks() { return reviewMarks; }
+    public void setReviewMarks(BigDecimal value) { reviewMarks = value; }
+    public BigDecimal getReviewMaximumMarks() { return reviewMaximumMarks; }
+    public void setReviewMaximumMarks(BigDecimal value) { reviewMaximumMarks = value; }
+    public BigDecimal getFinalMarks() { return finalMarks; }
+    public void setFinalMarks(BigDecimal value) { finalMarks = value; }
+    public BigDecimal getGeneratedTotalMarks() { return generatedTotalMarks; }
+    public void setGeneratedTotalMarks(BigDecimal value) { generatedTotalMarks = value; }
+    public BigDecimal getGeneratedFinalMarks() { return generatedFinalMarks; }
+    public void setGeneratedFinalMarks(BigDecimal value) { generatedFinalMarks = value; }
+    public String getScoreAdjustmentReason() { return scoreAdjustmentReason; }
+    public void setScoreAdjustmentReason(String value) { scoreAdjustmentReason = value; }
+    public UserEntity getScoreAdjustedBy() { return scoreAdjustedBy; }
+    public void setScoreAdjustedBy(UserEntity value) { scoreAdjustedBy = value; }
+    public Instant getScoreAdjustedAt() { return scoreAdjustedAt; }
+    public void setScoreAdjustedAt(Instant value) { scoreAdjustedAt = value; }
     public String getOverallFeedback() { return overallFeedback; }
     public void setOverallFeedback(String overallFeedback) { this.overallFeedback = overallFeedback; }
     public EvaluationStatus getStatus() { return status; }

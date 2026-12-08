@@ -3,9 +3,11 @@ package com.projectlense.api.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.projectlense.api.entity.ProjectEntity;
+import com.projectlense.api.entity.StudentGroupAllocationEntity;
 import com.projectlense.api.entity.UserEntity;
 import com.projectlense.api.repository.ProjectDataRepository;
 import com.projectlense.api.repository.ProjectMemberRepository;
+import com.projectlense.api.repository.StudentGroupAllocationRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -18,11 +20,16 @@ import java.util.Map;
 public class ProjectAccessService {
     private final ProjectDataRepository projects;
     private final ProjectMemberRepository members;
+    private final StudentGroupAllocationRepository allocations;
+    private final StudentGroupApprovalService approvals;
     private final ObjectMapper mapper;
 
-    public ProjectAccessService(ProjectDataRepository projects, ProjectMemberRepository members, ObjectMapper mapper) {
+    public ProjectAccessService(ProjectDataRepository projects, ProjectMemberRepository members,
+            StudentGroupAllocationRepository allocations, StudentGroupApprovalService approvals, ObjectMapper mapper) {
         this.projects = projects;
         this.members = members;
+        this.allocations = allocations;
+        this.approvals = approvals;
         this.mapper = mapper;
     }
 
@@ -56,7 +63,7 @@ public class ProjectAccessService {
     public boolean canView(ProjectEntity project, UserEntity user) {
         if (isAdmin(user)) return true;
         if (isFaculty(user)) return isAssignedFaculty(project, user);
-        return isStudent(user) && isStudentOwner(project, user);
+        return isStudent(user) && (isStudentOwner(project, user) || isApprovedGroupMember(project, user));
     }
 
     public List<Map<String, Object>> visibleProjects(List<Map<String, Object>> source, UserEntity user) {
@@ -73,6 +80,22 @@ public class ProjectAccessService {
         if (matches(payload.path("student_id").asText(null), user.getId())
                 || matches(payload.path("studentId").asText(null), user.getId())) return true;
         return members.existsByProject_IdAndStudentId(project.getId(), user.getId());
+    }
+
+    private boolean isApprovedGroupMember(ProjectEntity project, UserEntity user) {
+        JsonNode record = payload(project);
+        String division = record.path("division").asText("");
+        String facultyId = record.path("faculty_id").asText("");
+        if (division.isBlank() || facultyId.isBlank() || project.getGroupNumber() == null) return false;
+        for (StudentGroupAllocationEntity allocation : allocations.findByStudentUser_Id(user.getId())) {
+            if (project.getAcademicYear().equals(allocation.getAcademicYear())
+                    && division.equalsIgnoreCase(allocation.getDivision())
+                    && project.getGroupNumber().equals(String.valueOf(allocation.getGroupNumber()))
+                    && allocation.getFacultyGuide() != null
+                    && facultyId.equals(allocation.getFacultyGuide().getId())
+                    && "APPROVED".equals(approvals.statusFor(allocation))) return true;
+        }
+        return false;
     }
 
     public boolean isAssignedFaculty(ProjectEntity project, UserEntity user) {

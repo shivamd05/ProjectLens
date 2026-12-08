@@ -103,8 +103,9 @@ class ProjectApiIntegrationTest {
         approved.decide("APPROVED"); studentApprovals.save(approved);
 
         if (jdbc.queryForObject("SELECT COUNT(*) FROM project_review_stages", Integer.class) == 0) {
-            jdbc.update("INSERT INTO project_review_stages (review_name, max_marks) VALUES ('Project Review 1', 20.00), ('Project Review 2', 30.00), ('Project Review 3', 50.00)");
+            jdbc.update("INSERT INTO project_review_stages (review_name, max_marks, is_active) VALUES ('Project Review 1', 15.00, TRUE), ('Project Review 2', 15.00, TRUE), ('Project Review 3 & 4', 20.00, TRUE)");
         }
+        seedReviewCriteria();
         seedRubric(SubmissionType.PDF, "PDF Test Rubric");
         seedRubric(SubmissionType.ZIP, "ZIP Test Rubric");
     }
@@ -205,10 +206,13 @@ class ProjectApiIntegrationTest {
         mvc.perform(get("/api/faculty/my-groups").with(as(faculty)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].studentName", is("Test Student")));
         String project = mapper.writeValueAsString(Map.of("title", "Allocated Project " + UUID.randomUUID(),
-                "academicYear", year, "facultyGuide", faculty.getId(), "department", "Computer Engineering"));
+                "academicYear", "2099-2100", "facultyGuide", otherFaculty.getId(), "department", "Wrong Department"));
         String projectResponse = mvc.perform(post("/api/projects").with(as(student))
                 .contentType(MediaType.APPLICATION_JSON).content(project))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.project.group_number", is("43")))
+                .andExpect(jsonPath("$.project.academic_year", is(year)))
+                .andExpect(jsonPath("$.project.faculty_id", is(faculty.getId())))
+                .andExpect(jsonPath("$.project.department", is("Computer Engineering")))
                 .andReturn().getResponse().getContentAsString();
         String projectId = mapper.readTree(projectResponse).path("project").path("id").asText();
         org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject(
@@ -238,8 +242,9 @@ class ProjectApiIntegrationTest {
         String signup = mapper.writeValueAsString(Map.of("name", "New Group Student", "email", "new-group-" + UUID.randomUUID() + "@example.test",
                 "password", "StrongStudentPassword12", "department", "Computer Engineering", "rollNumber", roll, "academicYear", year));
         mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
-                .content(signup.replace("New Group Student", "Wrong Student"))).andExpect(status().isBadRequest());
-        String registration = mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(signup))
+                .content(signup.replace(roll, "BECO2627C990"))).andExpect(status().isBadRequest());
+        String registration = mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+                .content(signup.replace("New Group Student", "Preferred Student Name")))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.user.role", is("student")))
                 .andReturn().getResponse().getContentAsString();
         String token = mapper.readTree(registration).path("token").asText();
@@ -248,12 +253,14 @@ class ProjectApiIntegrationTest {
                 .andExpect(jsonPath("$.status", is("PENDING")));
         mvc.perform(get("/api/student/my-allocation").header("Authorization", "Bearer " + token))
                 .andExpect(status().isForbidden());
-        String project = mapper.writeValueAsString(Map.of("title", "Approval gated project " + UUID.randomUUID(),
-                "academicYear", year, "facultyGuide", faculty.getId()));
+        String project = mapper.writeValueAsString(Map.of("title", "Approval gated project " + UUID.randomUUID()));
         mvc.perform(post("/api/projects").header("Authorization", "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON).content(project)).andExpect(status().isForbidden());
         String response = mvc.perform(get("/api/faculty/student-approvals").with(as(faculty)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].groupNumber", is(88)))
+                .andExpect(jsonPath("$[0].studentName", is("Preferred Student Name")))
+                .andExpect(jsonPath("$[0].officialStudentName", is("New Group Student")))
+                .andExpect(jsonPath("$[0].nameMatchesAllocation", is(false)))
                 .andReturn().getResponse().getContentAsString();
         long approvalId = mapper.readTree(response).get(0).path("id").asLong();
         mvc.perform(get("/api/faculty/student-approvals").with(as(otherFaculty)))
@@ -318,7 +325,7 @@ class ProjectApiIntegrationTest {
     }
 
     @Test
-    void pdfWorkflowIsGatedByThreeReviewsAndRequiresFacultyApproval() throws Exception {
+    void pdfWorkflowIsGatedByThreeGroupReviewsAndRequiresFacultyApproval() throws Exception {
         String id = createProject("PDF workflow " + UUID.randomUUID());
         upload(id, new MockMultipartFile("file", "sample.pdf", "application/pdf", samplePdf()))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.submissionType", is("PDF")));
@@ -330,12 +337,19 @@ class ProjectApiIntegrationTest {
         mvc.perform(post("/api/projects/" + id + "/evaluate").with(as(faculty)))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("all be completed")));
         int firstStageId = stages.get(0).path("id").asInt();
+        mvc.perform(put("/api/admin/review-stages/" + firstStageId).with(as(admin)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"maxMarks\":25}"))
+                .andExpect(status().isConflict());
+        var invalidSheet = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(reviewPayload(stages.get(0), 1));
+        ((com.fasterxml.jackson.databind.node.ObjectNode) invalidSheet.path("criterionMarks").get(0))
+                .put("awardedMarks", 4);
         mvc.perform(post("/api/projects/" + id + "/reviews").with(as(faculty)).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reviewId\":" + firstStageId + ",\"marksObtained\":21,\"feedback\":\"too high\"}"))
+                        .content(mapper.writeValueAsString(invalidSheet)))
                 .andExpect(status().isBadRequest());
+        org.junit.jupiter.api.Assertions.assertEquals(3, stages.size());
         for (JsonNode stage : stages) {
             mvc.perform(post("/api/projects/" + id + "/reviews").with(as(faculty)).contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"reviewId\":" + stage.path("id").asInt() + ",\"marksObtained\":1,\"feedback\":\"Progress recorded\"}"))
+                            .content(reviewPayload(stage, 1)))
                     .andExpect(status().isCreated());
         }
         mvc.perform(post("/api/projects/" + id + "/reviews").with(as(faculty)).contentType(MediaType.APPLICATION_JSON)
@@ -349,7 +363,10 @@ class ProjectApiIntegrationTest {
         String evaluationResponse = mvc.perform(post("/api/projects/" + id + "/evaluate").with(as(faculty)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.submissionType", is("PDF")))
                 .andExpect(jsonPath("$.rubricName", is("PDF Test Rubric")))
-                .andExpect(jsonPath("$.totalMarks", is(88.0))).andReturn().getResponse().getContentAsString();
+                .andExpect(jsonPath("$.totalMarks", is(88.0)))
+                .andExpect(jsonPath("$.reviewMarks", is(16.0)))
+                .andExpect(jsonPath("$.finalMarks", is(69.33)))
+                .andReturn().getResponse().getContentAsString();
         int evaluationId = mapper.readTree(evaluationResponse).path("evaluationId").asInt();
         mvc.perform(get("/api/projects").with(as(faculty)))
                 .andExpect(status().isOk())
@@ -357,12 +374,53 @@ class ProjectApiIntegrationTest {
         mvc.perform(get("/api/evaluations/" + evaluationId).with(as(student))).andExpect(status().isNotFound());
         mvc.perform(post("/api/evaluations/" + evaluationId + "/approve").with(as(otherFaculty)))
                 .andExpect(status().isForbidden());
+        String scoreEdit = "{\"aiScore\":90,\"finalScore\":75.5,\"reason\":\"Faculty moderation after presentation\"}";
+        mvc.perform(put("/api/evaluations/" + evaluationId + "/scores").with(as(student))
+                .contentType(MediaType.APPLICATION_JSON).content(scoreEdit)).andExpect(status().isForbidden());
+        mvc.perform(put("/api/evaluations/" + evaluationId + "/scores").with(as(otherFaculty))
+                .contentType(MediaType.APPLICATION_JSON).content(scoreEdit)).andExpect(status().isForbidden());
+        mvc.perform(put("/api/evaluations/" + evaluationId + "/scores").with(as(admin))
+                .contentType(MediaType.APPLICATION_JSON).content(scoreEdit)).andExpect(status().isForbidden());
+        mvc.perform(put("/api/evaluations/" + evaluationId + "/scores").with(as(faculty))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"aiScore\":90,\"finalScore\":75.5}"))
+                .andExpect(status().isUnprocessableEntity());
+        mvc.perform(put("/api/evaluations/" + evaluationId + "/scores").with(as(faculty))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"aiScore\":101,\"finalScore\":75.5,\"reason\":\"Invalid range\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/evaluations/" + evaluationId + "/scores").with(as(faculty))
+                .contentType(MediaType.APPLICATION_JSON).content(scoreEdit))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalMarks", is(90)))
+                .andExpect(jsonPath("$.finalMarks", is(75.5)))
+                .andExpect(jsonPath("$.generatedTotalMarks", is(88.0)))
+                .andExpect(jsonPath("$.generatedFinalMarks", is(69.33)))
+                .andExpect(jsonPath("$.details[0].awardedMarks", is(88.0)));
+        mvc.perform(get("/api/evaluations/" + evaluationId + "/score-history").with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].oldAiMarks", is(88.0)))
+                .andExpect(jsonPath("$[0].newFinalMarks", is(75.5)));
         mvc.perform(post("/api/evaluations/" + evaluationId + "/approve").with(as(faculty))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"feedback\":\"Approved after review\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("APPROVED")));
+        mvc.perform(put("/api/evaluations/" + evaluationId + "/scores").with(as(faculty))
+                .contentType(MediaType.APPLICATION_JSON).content(scoreEdit)).andExpect(status().isConflict());
         mvc.perform(get("/api/projects/" + id + "/evaluation").with(as(student)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("APPROVED")))
+                .andExpect(jsonPath("$.totalMarks", is(90.0)))
+                .andExpect(jsonPath("$.finalMarks", is(75.5)))
                 .andExpect(jsonPath("$.details[0].awardedMarks", is(88.0)));
+        JsonNode currentReviews = mapper.readTree(mvc.perform(get("/api/projects/" + id + "/reviews").with(as(faculty)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        var revisedFirst = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(reviewPayload(currentReviews.get(0), 1));
+        ((com.fasterxml.jackson.databind.node.ObjectNode) revisedFirst.path("criterionMarks").get(0)).put("awardedMarks", 2);
+        revisedFirst.put("updateReason", "More evidence reviewed");
+        mvc.perform(put("/api/projects/" + id + "/reviews/" + currentReviews.get(0).path("recordId").asInt())
+                .with(as(faculty)).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(revisedFirst)))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/projects/" + id + "/evaluation").with(as(student))).andExpect(status().isNotFound());
+        mvc.perform(post("/api/projects/" + id + "/evaluate").with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.reviewMarks", is(17.0)))
+                .andExpect(jsonPath("$.finalMarks", is(70.0)));
         upload(id, new MockMultipartFile("file", "updated.pdf", "application/pdf", samplePdf()))
                 .andExpect(status().isCreated());
         mvc.perform(get("/api/projects/" + id + "/evaluation").with(as(student))).andExpect(status().isNotFound());
@@ -370,6 +428,97 @@ class ProjectApiIntegrationTest {
         var rubric = rubricRepository.findBySubmissionTypeOrderByVersionDesc(SubmissionType.PDF).get(0);
         String update = "{\"name\":\"Changed PDF rubric\",\"submissionType\":\"PDF\",\"description\":\"Updated\",\"totalMarks\":100,\"active\":true,\"criteria\":[{\"name\":\"Overall quality\",\"description\":\"Changed content\",\"maxMarks\":100,\"subcriteria\":[]}]}";
         mvc.perform(put("/api/rubrics/" + rubric.getId()).with(as(admin)).contentType(MediaType.APPLICATION_JSON).content(update))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void groupReviewDraftCompletionHistoryAndPdfAreSharedWithMembers() throws Exception {
+        String id = createProject("Group review " + UUID.randomUUID());
+        UserEntity member = users.save(new UserEntity(UUID.randomUUID().toString(), "Second Member",
+                "second-" + UUID.randomUUID() + "@example.test", "unused", "student", "Engineering"));
+        createSession(member);
+        StudentGroupAllocationEntity row = new StudentGroupAllocationEntity();
+        row.setRollNumber(String.format("BECO2526C%03d", TEST_ROLL.getAndIncrement()));
+        row.setStudentName(member.getName()); row.setStudentUser(member);
+        row.setDivision("C"); row.setBranch("Engineering"); row.setAcademicYear("2025-2026");
+        row.setGroupNumber(900); row.setFacultyGuideName(faculty.getName()); row.setFacultyGuide(faculty);
+        row = allocations.save(row);
+        StudentGroupApprovalEntity memberApproval = new StudentGroupApprovalEntity(row, member);
+        memberApproval.decide("APPROVED"); studentApprovals.save(memberApproval);
+        mvc.perform(multipart("/api/projects/" + id + "/submissions")
+                .file(new MockMultipartFile("file", "sample.pdf", "application/pdf", samplePdf())).with(as(member)))
+                .andExpect(status().isForbidden());
+
+        JsonNode stages = mapper.readTree(mvc.perform(get("/api/projects/" + id + "/reviews").with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].groupMembers").isArray())
+                .andReturn().getResponse().getContentAsString());
+        JsonNode first = stages.get(0);
+        var draft = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(reviewPayload(first, 2));
+        draft.put("status", "DRAFT");
+        int recordId = mapper.readTree(mvc.perform(post("/api/projects/" + id + "/reviews").with(as(faculty))
+                .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(draft)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.marksObtained", is(10)))
+                .andReturn().getResponse().getContentAsString()).path("recordId").asInt();
+        mvc.perform(get("/api/projects/" + id + "/reviews").with(as(member)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status", is("PENDING")))
+                .andExpect(jsonPath("$[0].marksObtained").value(org.hamcrest.Matchers.nullValue()));
+        mvc.perform(put("/api/projects/" + id + "/reviews/" + recordId).with(as(otherFaculty))
+                .contentType(MediaType.APPLICATION_JSON).content(reviewPayload(first, 2)))
+                .andExpect(status().isForbidden());
+        var completed = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(reviewPayload(first, 2));
+        completed.put("updateReason", "Final review confirmed");
+        mvc.perform(put("/api/projects/" + id + "/reviews/" + recordId).with(as(faculty))
+                .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(completed)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("COMPLETED")));
+        mvc.perform(get("/api/projects/" + id + "/reviews").with(as(student)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].marksObtained", is(10.0)));
+        mvc.perform(get("/api/projects/" + id + "/reviews").with(as(member)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].marksObtained", is(10.0)));
+        var updated = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(reviewPayload(first, 2));
+        ((com.fasterxml.jackson.databind.node.ObjectNode) updated.path("criterionMarks").get(0)).put("awardedMarks", 3);
+        updated.put("updateReason", "Additional supporting evidence");
+        mvc.perform(put("/api/projects/" + id + "/reviews/" + recordId).with(as(faculty))
+                .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(updated)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.marksObtained", is(11)));
+        mvc.perform(get("/api/projects/" + id + "/reviews/" + recordId + "/history").with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].oldMarks", is(2.0)))
+                .andExpect(jsonPath("$[0].newMarks", is(3.0)));
+        byte[] pdf = mvc.perform(get("/api/projects/" + id + "/reviews/" + recordId + "/sheet").with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andReturn().getResponse().getContentAsByteArray();
+        org.junit.jupiter.api.Assertions.assertTrue(pdf.length > 100);
+        org.junit.jupiter.api.Assertions.assertEquals("%PDF", new String(pdf, 0, 4));
+        try (var document = org.apache.pdfbox.Loader.loadPDF(pdf)) {
+            String sheetText = new org.apache.pdfbox.text.PDFTextStripper().getText(document);
+            org.junit.jupiter.api.Assertions.assertTrue(sheetText.contains("Problem Definition and Scope of the Project"));
+            org.junit.jupiter.api.Assertions.assertTrue(sheetText.contains("Second Member"));
+            org.junit.jupiter.api.Assertions.assertFalse(sheetText.contains("Student Signature"));
+        }
+    }
+
+    @Test
+    void updatedGroupMarksPreventApprovalOfAnOldAiRecommendation() throws Exception {
+        String id = createProject("Outdated recommendation " + UUID.randomUUID());
+        upload(id, new MockMultipartFile("file", "sample.pdf", "application/pdf", samplePdf()))
+                .andExpect(status().isCreated());
+        JsonNode stages = mapper.readTree(mvc.perform(get("/api/projects/" + id + "/reviews").with(as(faculty)))
+                .andReturn().getResponse().getContentAsString());
+        for (JsonNode stage : stages) mvc.perform(post("/api/projects/" + id + "/reviews").with(as(faculty))
+                .contentType(MediaType.APPLICATION_JSON).content(reviewPayload(stage, 1)))
+                .andExpect(status().isCreated());
+        mockValidLlm(SubmissionType.PDF, 80);
+        int oldEvaluationId = mapper.readTree(mvc.perform(post("/api/projects/" + id + "/evaluate").with(as(faculty)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("evaluationId").asInt();
+        JsonNode saved = mapper.readTree(mvc.perform(get("/api/projects/" + id + "/reviews").with(as(faculty)))
+                .andReturn().getResponse().getContentAsString());
+        var revised = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(reviewPayload(saved.get(0), 1));
+        ((com.fasterxml.jackson.databind.node.ObjectNode) revised.path("criterionMarks").get(0)).put("awardedMarks", 2);
+        revised.put("updateReason", "Updated supporting evidence");
+        mvc.perform(put("/api/projects/" + id + "/reviews/" + saved.get(0).path("recordId").asInt())
+                .with(as(faculty)).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(revised)))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/evaluations/" + oldEvaluationId + "/approve").with(as(faculty))
+                .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isConflict());
     }
 
@@ -382,7 +531,7 @@ class ProjectApiIntegrationTest {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         for (JsonNode stage : stages) {
             mvc.perform(post("/api/projects/" + id + "/reviews").with(as(faculty)).contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"reviewId\":" + stage.path("id").asInt() + ",\"marksObtained\":2}"))
+                            .content(reviewPayload(stage, 1)))
                     .andExpect(status().isCreated());
         }
 
@@ -425,7 +574,7 @@ class ProjectApiIntegrationTest {
         for (JsonNode stage : stages) {
             mvc.perform(post("/api/projects/" + id + "/reviews").with(as(faculty))
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"reviewId\":" + stage.path("id").asInt() + ",\"marksObtained\":1}"))
+                    .content(reviewPayload(stage, 1)))
                     .andExpect(status().isCreated());
         }
         mockValidLlm(SubmissionType.PDF, 80);
@@ -459,6 +608,14 @@ class ProjectApiIntegrationTest {
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").exists());
         mvc.perform(multipart("/api/projects/upload").with(as(student)))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.detail").isArray());
+        mvc.perform(multipart("/api/projects/upload")
+                        .file(new MockMultipartFile("report", "sample.pdf", "application/pdf", samplePdf()))
+                        .with(as(student)).param("title", "Automatic guide upload " + UUID.randomUUID())
+                        .param("description", "Evidence for the assigned guide"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.project.faculty_id", is(faculty.getId())))
+                .andExpect(jsonPath("$.project.academic_year", is("2025-2026")))
+                .andExpect(jsonPath("$.project.department", is("Engineering")));
     }
 
     private String createProject(String title) throws Exception {
@@ -513,6 +670,47 @@ class ProjectApiIntegrationTest {
             zip.putNextEntry(new ZipEntry("src/Main.java")); zip.write("class Main {\n}\n".getBytes()); zip.closeEntry();
             zip.putNextEntry(new ZipEntry("README.md")); zip.write("# Demo\n".getBytes()); zip.closeEntry();
             zip.finish(); return bytes.toByteArray();
+        }
+    }
+
+    private String reviewPayload(JsonNode stage, int mark) throws Exception {
+        List<Map<String, Object>> criterionMarks = new ArrayList<>();
+        for (JsonNode criterion : stage.path("criteria")) {
+            criterionMarks.add(Map.of("criterionId", criterion.path("criterionId").asInt(),
+                    "awardedMarks", mark, "remarks", "Supported by the submitted work"));
+        }
+        return mapper.writeValueAsString(Map.of("reviewId", stage.path("id").asInt(),
+                "criterionMarks", criterionMarks, "status", "COMPLETED",
+                "synopsisSubmitted", true, "fieldVisitDone", true,
+                "researchPapersReviewed", 12, "feedback", "Progress recorded"));
+    }
+
+    private void seedReviewCriteria() {
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM project_review_criteria", Integer.class) != 0) return;
+        String[][] rows = {
+                {"Project Review 1", "problemDefinition", "Problem Definition and Scope of the Project", "3"},
+                {"Project Review 1", "existingSystems", "Study of the Existing Systems", "3"},
+                {"Project Review 1", "methodology", "Methodology of the Proposed Work", "3"},
+                {"Project Review 1", "feasibility", "Feasibility of Project Proposal", "3"},
+                {"Project Review 1", "attendance", "Attendance", "3"},
+                {"Project Review 2", "literatureReview", "Literature Review and Research Gap", "3"},
+                {"Project Review 2", "designDiagrams", "Design Diagrams", "3"},
+                {"Project Review 2", "papersReviewed", "No. of Papers Reviewed (10-15 Papers)", "3"},
+                {"Project Review 2", "fieldVisit", "Field Visit Done", "3"},
+                {"Project Review 2", "projectWorkbook", "Project Workbook", "3"},
+                {"Project Review 3 & 4", "domainAnalysis", "Domain Analysis, Problem Categorization and Stakeholder Identification", "3"},
+                {"Project Review 3 & 4", "requirements", "Requirement Specification and Traceability", "4"},
+                {"Project Review 3 & 4", "architecture", "System Architecture and Module Integration", "3"},
+                {"Project Review 3 & 4", "modeling", "Structural and Behavioral Modeling", "4"},
+                {"Project Review 3 & 4", "presentation", "Project Presentation, Demonstration, Teamwork and Communication Skill", "3"},
+                {"Project Review 3 & 4", "documentation", "Documentation, Workbook and Project Report", "3"}
+        };
+        int[] order = {0, 0, 0};
+        for (String[] row : rows) {
+            int stage = row[0].endsWith("1") ? 0 : row[0].endsWith("2") ? 1 : 2;
+            Integer stageId = jdbc.queryForObject("SELECT review_id FROM project_review_stages WHERE review_name = ?", Integer.class, row[0]);
+            jdbc.update("INSERT INTO project_review_criteria (review_id, criterion_code, criterion_name, max_marks, display_order) VALUES (?, ?, ?, ?, ?)",
+                    stageId, row[1], row[2], Integer.parseInt(row[3]), ++order[stage]);
         }
     }
 
