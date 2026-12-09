@@ -1,6 +1,8 @@
 package com.projectlense.api.service;
 
 import com.projectlense.api.entity.*;
+import com.projectlense.api.notification.NotificationService;
+import com.projectlense.api.notification.NotificationType;
 import com.projectlense.api.repository.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -21,11 +23,12 @@ public class AiEvaluationPersistenceService {
     private final RubricCriterionRepository criteria;
     private final UserRepository users;
     private final AiEvaluationScoreEditRepository scoreEdits;
+    private final NotificationService notifications;
 
     public AiEvaluationPersistenceService(AiEvaluationRepository evaluations, ProjectDataRepository projects,
                                           ProjectSubmissionRepository submissions, EvaluationRubricRepository rubrics,
                                           RubricCriterionRepository criteria, UserRepository users,
-                                          AiEvaluationScoreEditRepository scoreEdits) {
+                                          AiEvaluationScoreEditRepository scoreEdits, NotificationService notifications) {
         this.evaluations = evaluations;
         this.projects = projects;
         this.submissions = submissions;
@@ -33,6 +36,7 @@ public class AiEvaluationPersistenceService {
         this.criteria = criteria;
         this.users = users;
         this.scoreEdits = scoreEdits;
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -51,7 +55,7 @@ public class AiEvaluationPersistenceService {
     @Transactional
     public Map<String, Object> complete(Integer evaluationId, Integer submissionId, BigDecimal total,
                                         BigDecimal reviewTotal,
-                                        String overallFeedback, List<CriterionResult> results) {
+                                        String overallFeedback, List<CriterionResult> results, String actorId) {
         AiEvaluationEntity evaluation = evaluations.findById(evaluationId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI evaluation not found"));
         if (evaluation.getStatus() != EvaluationStatus.PENDING) return toMap(evaluation);
@@ -77,14 +81,30 @@ public class AiEvaluationPersistenceService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project submission not found"));
         submission.setStatus(SubmissionStatus.COMPLETED);
         submissions.save(submission);
+        notifications.project(NotificationType.AI_COMPLETED, evaluation.getProject().getId(), actorId,
+                "AI evaluation ready for faculty approval",
+                "The AI evaluation for “" + evaluation.getProject().getTitle() + "” is complete and awaits faculty approval.",
+                true, true, true);
         return toMap(evaluations.saveAndFlush(evaluation));
     }
 
     @Transactional
-    public void markSubmission(Integer submissionId, SubmissionStatus status) {
+    public void markSubmission(Integer submissionId, SubmissionStatus status, String actorId) {
         ProjectSubmissionEntity submission = submissions.findById(submissionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project submission not found"));
+        if (submission.getStatus() == status) return;
+        boolean retrying = submission.getStatus() == SubmissionStatus.FAILED;
         submission.setStatus(status);
+        ProjectEntity project = submission.getProject();
+        if (status == SubmissionStatus.PROCESSING) {
+            notifications.project(NotificationType.AI_STARTED, project.getId(), actorId,
+                    retrying ? "AI evaluation restarted" : "AI evaluation started",
+                    "The AI engine is evaluating “" + project.getTitle() + "”.", true, true, false);
+        } else if (status == SubmissionStatus.FAILED) {
+            notifications.project(NotificationType.AI_FAILED, project.getId(), actorId, "AI evaluation failed",
+                    "The evaluation for “" + project.getTitle() + "” could not be completed. The assigned guide can retry it.",
+                    true, true, true);
+        }
     }
 
     @Transactional
@@ -148,6 +168,9 @@ public class AiEvaluationPersistenceService {
         evaluation.setScoreAdjustmentReason(reason.trim()); evaluation.setScoreAdjustedBy(faculty);
         evaluation.setScoreAdjustedAt(edit.getUpdatedAt());
         scoreEdits.save(edit);
+        notifications.project(NotificationType.AI_SCORES_ADJUSTED, evaluation.getProject().getId(), facultyId,
+                "AI evaluation scores adjusted", "Scores for “" + evaluation.getProject().getTitle()
+                        + "” were adjusted before approval.", false, false, true);
         return toMap(evaluations.saveAndFlush(evaluation));
     }
 
@@ -194,12 +217,26 @@ public class AiEvaluationPersistenceService {
         if (!evaluation.getSubmission().getId().equals(latestSubmissionId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A newer submission exists; evaluate it before making a decision");
         }
+        boolean previouslyPublished = approve && evaluations.existsByProject_IdAndStatus(evaluation.getProject().getId(),
+                EvaluationStatus.APPROVED);
         UserEntity user = users.getReferenceById(userId);
         evaluation.setStatus(approve ? EvaluationStatus.APPROVED : EvaluationStatus.REJECTED);
         evaluation.getProject().setStatus(approve ? "approved" : "under_review");
         evaluation.setDecisionBy(user); evaluation.setDecisionAt(Instant.now());
         evaluation.setDecisionFeedback(feedback == null || feedback.isBlank() ? null : feedback.trim());
-        if (approve) { evaluation.setApprovedBy(user); evaluation.setApprovedAt(Instant.now()); }
+        if (approve) {
+            evaluation.setApprovedBy(user);
+            evaluation.setApprovedAt(Instant.now());
+            notifications.project(previouslyPublished ? NotificationType.FINAL_RESULT_UPDATED : NotificationType.FINAL_RESULT_PUBLISHED,
+                    evaluation.getProject().getId(), userId,
+                    previouslyPublished ? "Final project result updated" : "Final project result published",
+                    "The faculty-approved evaluation report for “" + evaluation.getProject().getTitle() + "” is now available.",
+                    true, true, true);
+        } else {
+            notifications.project(NotificationType.AI_REJECTED, evaluation.getProject().getId(), userId,
+                    "AI recommendation rejected", "The recommendation for “" + evaluation.getProject().getTitle()
+                            + "” was rejected and a new evaluation is required.", true, true, false);
+        }
         return toMap(evaluations.saveAndFlush(evaluation));
     }
 

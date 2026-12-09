@@ -10,4 +10,5 @@ public interface ProjectSubmissionRepository extends JpaRepository<ProjectSubmis
     List<ProjectSubmissionEntity> findByProject_IdOrderBySubmissionDateDesc(String projectId);
     Optional<ProjectSubmissionEntity> findFirstByProject_IdOrderBySubmissionDateDesc(String projectId);
     Optional<ProjectSubmissionEntity> findByIdAndProject_Id(Integer id, String projectId);
+    boolean existsByProject_Id(String projectId);
 }

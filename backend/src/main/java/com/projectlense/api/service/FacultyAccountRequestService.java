@@ -2,6 +2,8 @@ package com.projectlense.api.service;
 
 import com.projectlense.api.entity.FacultyAccountRequestEntity;
 import com.projectlense.api.entity.UserEntity;
+import com.projectlense.api.notification.NotificationService;
+import com.projectlense.api.notification.NotificationType;
 import com.projectlense.api.repository.FacultyAccountRequestRepository;
 import com.projectlense.api.repository.UserRepository;
 import org.springframework.http.HttpStatus;
@@ -19,8 +21,11 @@ public class FacultyAccountRequestService {
     private final FacultyAccountRequestRepository requests;
     private final UserRepository users;
     private final PasswordEncoder passwords;
-    public FacultyAccountRequestService(FacultyAccountRequestRepository requests, UserRepository users, PasswordEncoder passwords) {
+    private final NotificationService notifications;
+    public FacultyAccountRequestService(FacultyAccountRequestRepository requests, UserRepository users,
+            PasswordEncoder passwords, NotificationService notifications) {
         this.requests = requests; this.users = users; this.passwords = passwords;
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -30,6 +35,8 @@ public class FacultyAccountRequestService {
         if (requests.existsByEmailAndStatus(normalized, "PENDING")) throw new ResponseStatusException(HttpStatus.CONFLICT, "A faculty request for this email is already awaiting approval");
         FacultyAccountRequestEntity request = requests.save(new FacultyAccountRequestEntity(
                 UUID.randomUUID().toString(), name.trim(), normalized, department.trim(), passwords.encode(password)));
+        notifications.admins(NotificationType.FACULTY_REQUESTED, null, "Faculty account awaiting approval",
+                request.getName() + " requested a faculty account.", "/faculty-requests");
         return view(request);
     }
 
@@ -45,10 +52,16 @@ public class FacultyAccountRequestService {
         if (!"PENDING".equals(request.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "This faculty request has already been decided");
         if (approve) {
             if (users.findByEmail(request.getEmail()).isPresent()) throw new ResponseStatusException(HttpStatus.CONFLICT, "An account with this email already exists");
-            users.save(new UserEntity(UUID.randomUUID().toString(), request.getName(), request.getEmail(),
+            UserEntity faculty = users.save(new UserEntity(UUID.randomUUID().toString(), request.getName(), request.getEmail(),
                     request.getPasswordHash(), "faculty", request.getDepartment()));
+            notifications.users(NotificationType.FACULTY_APPROVED, List.of(faculty.getId()), administrator.getId(),
+                    "Faculty account approved", "Your faculty account was approved.", "/dashboard");
         }
         request.decide(approve ? "APPROVED" : "REJECTED", administrator.getId());
+        notifications.admins(approve ? NotificationType.FACULTY_APPROVED : NotificationType.FACULTY_REJECTED,
+                administrator.getId(), approve ? "Faculty request approved" : "Faculty request rejected",
+                "The faculty account request for " + request.getName() + " was " + (approve ? "approved." : "rejected."),
+                "/faculty-requests");
         return view(requests.save(request));
     }
 

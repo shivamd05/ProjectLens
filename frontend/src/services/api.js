@@ -1,11 +1,15 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
 const TOKEN_KEY = 'projectlense_token'
 
-async function request(path, options = {}) {
+function authenticatedFetch(path, options = {}) {
   const headers = new Headers(options.headers || {})
   const token = localStorage.getItem(TOKEN_KEY)
   if (token) headers.set('Authorization', `Bearer ${token}`)
-  const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers })
+  return fetch(`${API_BASE_URL}${path}`, { ...options, headers })
+}
+
+export async function request(path, options = {}) {
+  const response = await authenticatedFetch(path, options)
   if (response.status === 204) return null
   const body = await response.json().catch(() => ({}))
   if (!response.ok) {
@@ -14,7 +18,7 @@ async function request(path, options = {}) {
   }
   return body
 }
-const json = (value) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) })
+export const json = (value) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) })
 
 export const apiLogin = (email, password) => request('/api/auth/login', { method: 'POST', ...json({ email, password }) })
 export const apiAdminLogin = (token) => request('/api/auth/admin-login', { method: 'POST', ...json({ token }) })
@@ -133,3 +137,56 @@ export const fetchStudentApprovalStatus = () => request('/api/student/approval-s
 export const fetchMyFacultyGroups = () => request('/api/faculty/my-groups')
 export const fetchStudentApprovals = () => request('/api/faculty/student-approvals')
 export const decideStudentApproval = (id, decision) => request(`/api/faculty/student-approvals/${encodeURIComponent(id)}/${decision}`, { method: 'POST' })
+
+const NOTIFICATIONS = '/api/notifications'
+
+export function fetchNotifications(filters, signal) {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== '' && value != null) params.set(key, value)
+  }
+  return request(`${NOTIFICATIONS}?${params}`, { signal })
+}
+
+export const fetchUnreadNotificationCount = (signal) => request(`${NOTIFICATIONS}/unread-count`, { signal })
+export const changeNotification = (id, action) => request(`${NOTIFICATIONS}/${encodeURIComponent(id)}/${action}`, { method: 'PATCH' })
+export const markAllNotificationsRead = () => request(`${NOTIFICATIONS}/read-all`, { method: 'PATCH' })
+export const fetchNotificationPreferences = (signal) => request(`${NOTIFICATIONS}/preferences`, { signal })
+export const updateNotificationPreference = (preference) => request(`${NOTIFICATIONS}/preferences`, { method: 'PUT', ...json(preference) })
+
+export async function watchNotifications(signal, { onConnect, onActivity, onNotification }) {
+  const response = await authenticatedFetch(`${NOTIFICATIONS}/stream`, {
+    signal,
+    headers: { Accept: 'text/event-stream' },
+  })
+  if (!response.ok || !response.body || !response.headers.get('Content-Type')?.includes('text/event-stream')) {
+    await response.body?.cancel()
+    throw new Error('Notification stream unavailable')
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let eventName = ''
+  try {
+    onConnect()
+    while (!signal.aborted) {
+      const { done, value } = await reader.read()
+      if (done) break
+      onActivity()
+      buffer += decoder.decode(value, { stream: true })
+      let newline = buffer.indexOf('\n')
+      while (newline !== -1) {
+        const line = buffer.slice(0, newline).replace(/\r$/, '')
+        buffer = buffer.slice(newline + 1)
+        if (line.startsWith('event:')) eventName = line.slice(6).trim()
+        if (line === '') {
+          if (eventName === 'notifications') onNotification()
+          eventName = ''
+        }
+        newline = buffer.indexOf('\n')
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}

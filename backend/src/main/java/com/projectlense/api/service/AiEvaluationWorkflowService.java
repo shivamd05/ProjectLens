@@ -59,18 +59,18 @@ public class AiEvaluationWorkflowService {
         }
 
         Integer evaluationId = persistence.pendingId(projectId, submission.getId(), rubric.getId());
-        persistence.markSubmission(submission.getId(), SubmissionStatus.PROCESSING);
+        persistence.markSubmission(submission.getId(), SubmissionStatus.PROCESSING, user.getId());
         ProjectEvidenceService.ProjectEvidence evidence;
         try {
             evidence = evidenceService.extract(project, submission);
         } catch (Exception e) {
-            persistence.markSubmission(submission.getId(), SubmissionStatus.FAILED);
+            persistence.markSubmission(submission.getId(), SubmissionStatus.FAILED, user.getId());
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "The final submission could not be safely extracted for evaluation");
         }
 
         List<RubricCriterionEntity> rubricCriteria = rubric.getCriteria();
         if (rubricCriteria.isEmpty()) {
-            persistence.markSubmission(submission.getId(), SubmissionStatus.FAILED);
+            persistence.markSubmission(submission.getId(), SubmissionStatus.FAILED, user.getId());
             throw new ResponseStatusException(HttpStatus.CONFLICT, "The active rubric has no criteria");
         }
         String prompt = buildPrompt(project, rubric, rubricCriteria, evidence);
@@ -88,12 +88,12 @@ public class AiEvaluationWorkflowService {
                 result = validateResponse(llm.evaluateRubricPrompt(retryPrompt), rubric, rubricCriteria);
             }
             return persistence.complete(evaluationId, submission.getId(), result.total(),
-                    reviews.totalGroupMarks(projectId), result.overallFeedback(), result.criteria());
+                    reviews.totalGroupMarks(projectId), result.overallFeedback(), result.criteria(), user.getId());
         } catch (ResponseStatusException e) {
-            persistence.markSubmission(submission.getId(), SubmissionStatus.FAILED);
+            persistence.markSubmission(submission.getId(), SubmissionStatus.FAILED, user.getId());
             throw e;
         } catch (Exception e) {
-            persistence.markSubmission(submission.getId(), SubmissionStatus.FAILED);
+            persistence.markSubmission(submission.getId(), SubmissionStatus.FAILED, user.getId());
             System.err.println("[Rubric Evaluator] " + e.getClass().getSimpleName() + ": " + e.getMessage());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                     "The configured AI provider failed or returned an invalid rubric evaluation. Check the backend log for details, then retry.");

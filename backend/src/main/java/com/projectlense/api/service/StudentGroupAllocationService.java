@@ -3,6 +3,8 @@ package com.projectlense.api.service;
 import com.projectlense.api.dto.AllocationDtos.AllocationRequest;
 import com.projectlense.api.entity.StudentGroupAllocationEntity;
 import com.projectlense.api.entity.UserEntity;
+import com.projectlense.api.notification.NotificationService;
+import com.projectlense.api.notification.NotificationType;
 import com.projectlense.api.repository.StudentGroupAllocationRepository;
 import com.projectlense.api.repository.UserRepository;
 import org.springframework.http.HttpStatus;
@@ -16,8 +18,11 @@ public class StudentGroupAllocationService {
     private final StudentGroupAllocationRepository allocations;
     private final UserRepository users;
     private final StudentGroupApprovalService approvals;
-    public StudentGroupAllocationService(StudentGroupAllocationRepository allocations, UserRepository users, StudentGroupApprovalService approvals) {
+    private final NotificationService notifications;
+    public StudentGroupAllocationService(StudentGroupAllocationRepository allocations, UserRepository users,
+            StudentGroupApprovalService approvals, NotificationService notifications) {
         this.allocations = allocations; this.users = users; this.approvals = approvals;
+        this.notifications = notifications;
     }
     @Transactional(readOnly = true)
     public List<Map<String,Object>> list() { return allocations.findAll().stream().map(this::view).toList(); }
@@ -37,16 +42,57 @@ public class StudentGroupAllocationService {
     }
     @Transactional
     public Map<String,Object> create(AllocationRequest request) {
-        StudentGroupAllocationEntity entity = new StudentGroupAllocationEntity();
-        apply(entity, request); entity = allocations.save(entity); approvals.ensureRequest(entity); return view(entity);
+        StudentGroupAllocationEntity entity = createAllocation(request);
+        notifyAssignedStudent(entity, null);
+        Group group = groupOf(entity);
+        notifyRoster(group, "A student was added to " + group.label() + ".");
+        notifications.admins(NotificationType.GROUP_MEMBERS_UPDATED, null, "Student allocation created",
+                "An allocation was saved for " + group.label() + ".", "/allocations");
+        if (entity.getFacultyGuide() == null) notifyUnlinkedGuide(group);
+        return view(entity);
     }
     @Transactional
     public Map<String,Object> update(long id, AllocationRequest request) {
         StudentGroupAllocationEntity entity = find(id);
-        apply(entity, request); entity = allocations.save(entity); approvals.ensureRequest(entity); return view(entity);
+        Group previous = groupOf(entity);
+        String previousGuide = userId(entity.getFacultyGuide());
+        String previousStudent = userId(entity.getStudentUser());
+        String previousName = entity.getStudentName();
+        apply(entity, request);
+        entity = allocations.save(entity);
+        approvals.ensureRequest(entity);
+        Group current = groupOf(entity);
+        String currentStudent = userId(entity.getStudentUser());
+        if (!previous.equals(current) || !Objects.equals(previousStudent, currentStudent)) {
+            notifyAssignedStudent(entity, Objects.equals(previousStudent, currentStudent) ? previous : null);
+            notifyRoster(previous, "A student moved out of " + previous.label() + " or changed their linked account.");
+            if (!previous.equals(current)) notifyRoster(current, "A student joined " + current.label() + ".");
+        } else if (!Objects.equals(previousName, entity.getStudentName())) {
+            notifyRoster(current, "The member details for " + current.label() + " were updated.");
+        }
+        if (previous.equals(current) && !Objects.equals(previousGuide, userId(entity.getFacultyGuide()))) {
+            notifyGuideChange(current, entity.getFacultyGuide(), previousGuide == null ? Set.of() : Set.of(previousGuide));
+        }
+        notifications.admins(NotificationType.GROUP_MEMBERS_UPDATED, null, "Student allocation updated",
+                "An allocation was updated for " + current.label() + ".", "/allocations");
+        if (entity.getFacultyGuide() == null) notifyUnlinkedGuide(current);
+        return view(entity);
     }
     @Transactional
-    public void delete(long id) { allocations.delete(find(id)); }
+    public void delete(long id) {
+        StudentGroupAllocationEntity entity = find(id);
+        Group group = groupOf(entity);
+        Set<String> formerRecipients = new HashSet<>();
+        if (entity.getStudentUser() != null) formerRecipients.add(entity.getStudentUser().getId());
+        if (entity.getFacultyGuide() != null) formerRecipients.add(entity.getFacultyGuide().getId());
+        allocations.delete(entity);
+        allocations.flush();
+        notifications.users(NotificationType.GROUP_CHANGED, formerRecipients, null, "Project allocation removed",
+                "A student allocation for " + group.label() + " was removed.", "/dashboard");
+        notifyRoster(group, "A student allocation was removed from " + group.label() + ".");
+        notifications.admins(NotificationType.GROUP_MEMBERS_UPDATED, null, "Student allocation removed",
+                "An allocation was removed from " + group.label() + ".", "/allocations");
+    }
     @Transactional
     public Map<String,Object> importRecords(List<AllocationRequest> records) {
         if (records.size() > 1000) throw bad("Import is limited to 1000 students");
@@ -62,7 +108,25 @@ public class StudentGroupAllocationService {
                 throw bad("Conflicting faculty guides in group " + row.groupNumber());
         }
         List<Map<String,Object>> imported = new ArrayList<>();
-        for (AllocationRequest row : records) imported.add(create(row));
+        Set<Group> changedGroups = new LinkedHashSet<>();
+        Set<Group> unlinkedGroups = new HashSet<>();
+        for (AllocationRequest row : records) {
+            StudentGroupAllocationEntity entity = createAllocation(row);
+            Group group = groupOf(entity);
+            changedGroups.add(group);
+            if (entity.getFacultyGuide() == null) unlinkedGroups.add(group);
+            notifyAssignedStudent(entity, null);
+            imported.add(view(entity));
+        }
+        for (Group group : changedGroups) notifyRoster(group, "The official roster for " + group.label() + " was imported.");
+        if (!imported.isEmpty()) {
+            notifications.admins(NotificationType.IMPORT_COMPLETED, null, "Student allocations imported",
+                    imported.size() + " student allocations across " + changedGroups.size() + " groups were imported.", "/allocations");
+        }
+        if (!unlinkedGroups.isEmpty()) {
+            notifications.admins(NotificationType.IMPORT_ISSUES, null, "Imported groups need linked guides",
+                    unlinkedGroups.size() + " imported groups need a faculty guide account linked.", "/allocations");
+        }
         return Map.of("imported", imported.size(), "records", imported);
     }
     @Transactional
@@ -70,14 +134,81 @@ public class StudentGroupAllocationService {
         List<StudentGroupAllocationEntity> members = allocations.findByAcademicYearAndDivisionAndGroupNumber(year, division, group);
         if (members.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found");
         UserEntity guide = faculty(guideName, guideId);
+        Set<String> previousGuides = new HashSet<>();
+        boolean changed = false;
         for (var member : members) {
-            if (!Objects.equals(member.getFacultyGuide() == null ? null : member.getFacultyGuide().getId(), guide == null ? null : guide.getId()))
+            String previous = userId(member.getFacultyGuide());
+            if (!Objects.equals(previous, userId(guide))) {
                 approvals.resetForGuideChange(member);
+                if (previous != null) previousGuides.add(previous);
+                changed = true;
+            }
+            changed |= !Objects.equals(member.getFacultyGuideName(), guideName.trim());
             member.setFacultyGuideName(guideName.trim()); member.setFacultyGuide(guide);
         }
         List<StudentGroupAllocationEntity> saved = allocations.saveAll(members);
         saved.forEach(approvals::ensureRequest);
+        if (changed) {
+            Group updated = groupOf(saved.getFirst());
+            notifyGuideChange(updated, guide, previousGuides);
+            if (guide != null) {
+                notifications.users(NotificationType.GROUP_APPROVAL_REQUESTED, List.of(guide.getId()), null,
+                        "Review reassigned student approvals",
+                        "Student memberships for " + updated.label() + " are ready for your review.", "/student-approvals");
+            }
+        }
         return saved.stream().map(this::view).toList();
+    }
+
+    private StudentGroupAllocationEntity createAllocation(AllocationRequest request) {
+        StudentGroupAllocationEntity entity = new StudentGroupAllocationEntity();
+        apply(entity, request);
+        StudentGroupAllocationEntity saved = allocations.save(entity);
+        approvals.ensureRequest(saved);
+        return saved;
+    }
+
+    private void notifyAssignedStudent(StudentGroupAllocationEntity entity, Group previous) {
+        if (entity.getStudentUser() == null) return;
+        Group current = groupOf(entity);
+        List<String> student = List.of(entity.getStudentUser().getId());
+        notifications.users(previous == null ? NotificationType.GROUP_ASSIGNED : NotificationType.GROUP_CHANGED, student, null,
+                previous == null ? "Project group assigned" : "Project group changed",
+                "You have been assigned to " + current.label() + ".", "/dashboard");
+        if (entity.getFacultyGuide() != null) {
+            notifications.users(NotificationType.GUIDE_ASSIGNED, student, null,
+                    "Project guide assigned", entity.getFacultyGuideName() + " is your project guide.", "/dashboard");
+        }
+    }
+
+    private void notifyGuideChange(Group group, UserEntity guide, Set<String> previousGuides) {
+        String message = guide == null
+                ? "A faculty guide account needs to be linked to " + group.label() + "."
+                : guide.getName() + " is now the assigned guide for " + group.label() + ".";
+        notifications.group(NotificationType.GUIDE_CHANGED, group.year(), group.division(), group.number(), null,
+                "Project guide changed", message, true, true);
+        notifications.users(NotificationType.GUIDE_CHANGED, previousGuides, null, "Group guide reassigned",
+                group.label() + " was reassigned to another guide.", "/dashboard");
+        notifications.admins(NotificationType.GUIDE_CHANGED, null, "Group guide changed", message, "/allocations");
+    }
+
+    private void notifyUnlinkedGuide(Group group) {
+        notifications.admins(NotificationType.IMPORT_ISSUES, null, "Group guide account missing",
+                "Link a faculty guide account for " + group.label() + ".", "/allocations");
+    }
+
+    private void notifyRoster(Group group, String message) {
+        notifications.group(NotificationType.GROUP_MEMBERS_UPDATED, group.year(), group.division(), group.number(), null,
+                "Project group members updated", message, true, true);
+    }
+
+    private static String userId(UserEntity user) { return user == null ? null : user.getId(); }
+    private static Group groupOf(StudentGroupAllocationEntity row) {
+        return new Group(row.getAcademicYear(), row.getDivision(), row.getGroupNumber());
+    }
+
+    private record Group(String year, String division, int number) {
+        String label() { return "Group " + number + " (" + division + ", " + year + ")"; }
     }
     private void apply(StudentGroupAllocationEntity entity, AllocationRequest row) {
         validate(row);

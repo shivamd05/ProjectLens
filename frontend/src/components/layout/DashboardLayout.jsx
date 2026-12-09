@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Bell, ChevronDown, ChevronRight, LogOut, Menu, PanelLeftClose, Search, UserRound, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, LogOut, Menu, PanelLeftClose, Search, Settings, UserRound, X } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 import Logo from '../Logo'
+import NotificationBell from '../notifications/NotificationBell'
 import { portalNavigation } from './navigation'
 
 export default function DashboardLayout({ children, sidebarItems }) {
@@ -55,8 +56,19 @@ export default function DashboardLayout({ children, sidebarItems }) {
         <button type="button" aria-label="Open navigation" className="rounded-xl p-2 text-[#172554] hover:bg-[#F5F6FF] lg:hidden" onClick={() => setMobileOpen(true)}><Menu size={22} /></button>
         <div className="hidden min-w-0 flex-1 items-center gap-2 text-sm text-[#64748B] sm:flex"><span className="capitalize">{role} portal</span><ChevronRight size={14} /><span className="truncate font-semibold text-[#172554]">{active?.label || 'Project details'}</span></div>
         <form onSubmit={submitSearch} role="search" className="relative min-w-0 flex-1 sm:max-w-sm"><Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8]" /><input aria-label="Search projects" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search projects…" className="h-10 w-full rounded-xl border border-[#E4E8FA] bg-[#F8F9FF] pl-10 pr-3 text-sm text-[#172554] outline-none focus:border-[#315BDB]" /></form>
-        <div className="relative"><button type="button" aria-label="Notifications" aria-expanded={menu === 'notifications'} onClick={() => setMenu(menu === 'notifications' ? '' : 'notifications')} className="relative rounded-xl border border-[#E4E8FA] bg-white p-2.5 text-[#64748B] hover:text-[#315BDB]"><Bell size={18} /><span className="absolute -right-1 -top-1 rounded-full bg-[#7547E8] px-1.5 text-[10px] font-bold text-white">0</span></button>{menu === 'notifications' && <div className="absolute right-0 top-12 w-64 rounded-2xl border border-[#E4E8FA] bg-white p-4 text-sm shadow-xl"><p className="font-semibold text-[#172554]">Notifications</p><p className="mt-2 text-[#64748B]">No notifications are available yet.</p></div>}</div>
-        <div className="relative"><button type="button" aria-label="Open profile menu" aria-expanded={menu === 'profile'} onClick={() => setMenu(menu === 'profile' ? '' : 'profile')} className="flex items-center gap-2 rounded-xl p-1.5 hover:bg-[#F5F6FF]"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#315BDB] to-[#7547E8] text-sm font-bold text-white">{user?.name?.charAt(0)?.toUpperCase() || 'U'}</span><span className="hidden max-w-32 truncate text-left text-sm font-semibold text-[#172554] md:block">{user?.name}</span><ChevronDown size={14} className="hidden text-[#64748B] md:block" /></button>{menu === 'profile' && <div className="absolute right-0 top-12 w-48 rounded-2xl border border-[#E4E8FA] bg-white p-2 shadow-xl"><Link to={`/${role}/profile`} onClick={() => setMenu('')} className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-[#172554] hover:bg-[#F5F6FF]"><UserRound size={16} />My profile</Link><button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm text-rose-600 hover:bg-rose-50"><LogOut size={16} />Log out</button></div>}</div>
+        <NotificationBell role={role} closeProfile={() => setMenu('')} />
+        <div className="relative">
+          <button type="button" aria-label="Open profile menu" aria-expanded={menu === 'profile'} onClick={() => setMenu(menu === 'profile' ? '' : 'profile')} className="flex items-center gap-2 rounded-xl p-1.5 hover:bg-[#F5F6FF]">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#315BDB] to-[#7547E8] text-sm font-bold text-white">{user?.name?.charAt(0)?.toUpperCase() || 'U'}</span>
+            <span className="hidden max-w-32 truncate text-left text-sm font-semibold text-[#172554] md:block">{user?.name}</span>
+            <ChevronDown size={14} className="hidden text-[#64748B] md:block" />
+          </button>
+          {menu === 'profile' && <div className="absolute right-0 top-12 w-60 rounded-2xl border border-[#E4E8FA] bg-white p-2 shadow-xl">
+            <Link to={`/${role}/profile`} onClick={() => setMenu('')} className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-[#172554] hover:bg-[#F5F6FF]"><UserRound size={16} />My profile</Link>
+            <Link to={`/${role}/notifications/preferences`} onClick={() => setMenu('')} className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-[#172554] hover:bg-[#F5F6FF]"><Settings size={16} />Notification preferences</Link>
+            <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm text-rose-600 hover:bg-rose-50"><LogOut size={16} />Log out</button>
+          </div>}
+        </div>
       </header>
       <main className="mx-auto max-w-[1600px] p-4 sm:p-6 lg:p-8">{children}</main>
     </div>

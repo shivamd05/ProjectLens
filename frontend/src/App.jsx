@@ -1,6 +1,7 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider } from './contexts/AuthContext'
 import { ToastProvider } from './contexts/ToastContext'
+import { NotificationProvider } from './contexts/NotificationContext'
 import ProtectedRoute from './components/layout/ProtectedRoute'
 
 import Landing from './pages/Landing'
@@ -23,23 +24,36 @@ import AdminUsers from './pages/admin/Users'
 import FacultyRequests from './pages/admin/FacultyRequests'
 import AdminSettings from './pages/admin/Settings'
 import AdminAnalytics from './pages/admin/Analytics'
+import AdminAnnouncements from './pages/admin/Announcements'
 import FacultyReviews from './pages/faculty/Reviews'
 import StudentApprovals from './pages/faculty/StudentApprovals'
 import PortalProjects from './pages/shared/PortalProjects'
 import PortalEvaluations from './pages/shared/PortalEvaluations'
 import PortalFeedback from './pages/shared/PortalFeedback'
 import PortalProfile from './pages/shared/PortalProfile'
+import NotificationCenter from './pages/shared/NotificationCenter'
+import NotificationPreferences from './pages/shared/NotificationPreferences'
 
 function App() {
   return (
     <Router>
       <AuthProvider>
-        <ToastProvider>
+        <NotificationProvider>
+          <ToastProvider>
           <Routes>
             <Route path="/" element={<Landing />} />
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
             <Route path="/register/faculty" element={<FacultyRegister />} />
+
+            {['student', 'faculty', 'admin'].flatMap(role => [
+              <Route key={`${role}-notifications`} path={`/${role}/notifications`} element={
+                <ProtectedRoute role={role}><NotificationCenter role={role} /></ProtectedRoute>
+              } />,
+              <Route key={`${role}-notification-preferences`} path={`/${role}/notifications/preferences`} element={
+                <ProtectedRoute role={role}><NotificationPreferences role={role} /></ProtectedRoute>
+              } />,
+            ])}
 
             {/* Student Routes */}
             <Route path="/student/dashboard" element={
@@ -90,12 +104,14 @@ function App() {
             <Route path="/admin/faculty-requests" element={<ProtectedRoute role="admin"><FacultyRequests /></ProtectedRoute>} />
             <Route path="/admin/evaluations" element={<ProtectedRoute role="admin"><PortalEvaluations role="admin" /></ProtectedRoute>} />
             <Route path="/admin/analytics" element={<ProtectedRoute role="admin"><AdminAnalytics /></ProtectedRoute>} />
+            <Route path="/admin/announcements" element={<ProtectedRoute role="admin"><AdminAnnouncements /></ProtectedRoute>} />
             <Route path="/admin/settings" element={<ProtectedRoute role="admin"><AdminSettings /></ProtectedRoute>} />
             <Route path="/admin/profile" element={<ProtectedRoute role="admin"><PortalProfile role="admin" /></ProtectedRoute>} />
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
-        </ToastProvider>
+          </ToastProvider>
+        </NotificationProvider>
       </AuthProvider>
     </Router>
   )

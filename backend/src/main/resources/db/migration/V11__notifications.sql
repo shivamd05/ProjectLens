@@ -1,0 +1,60 @@
+CREATE TABLE notification_events (
+    event_id VARCHAR(100) PRIMARY KEY,
+    event_type VARCHAR(100) NOT NULL,
+    actor_id VARCHAR(36),
+    entity_type VARCHAR(50),
+    entity_id VARCHAR(100),
+    event_payload LONGTEXT NOT NULL,
+    processing_status VARCHAR(20) NOT NULL,
+    retry_count INT NOT NULL DEFAULT 0,
+    next_retry_at TIMESTAMP(6) NOT NULL,
+    processed_at TIMESTAMP(6) NULL,
+    created_at TIMESTAMP(6) NOT NULL,
+    INDEX ix_notification_events_pending (processing_status, next_retry_at, created_at)
+);
+
+CREATE TABLE notifications (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    event_id VARCHAR(100) NOT NULL,
+    recipient_id VARCHAR(36) NOT NULL,
+    sender_id VARCHAR(36),
+    recipient_role VARCHAR(20) NOT NULL,
+    notification_type VARCHAR(100) NOT NULL,
+    category VARCHAR(50) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    message TEXT NOT NULL,
+    priority VARCHAR(20) NOT NULL,
+    group_id INT,
+    project_id VARCHAR(64),
+    reference_type VARCHAR(50),
+    reference_id VARCHAR(100),
+    action_url VARCHAR(500),
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    read_at TIMESTAMP(6) NULL,
+    is_archived BOOLEAN NOT NULL DEFAULT FALSE,
+    archived_at TIMESTAMP(6) NULL,
+    created_at TIMESTAMP(6) NOT NULL,
+    updated_at TIMESTAMP(6) NOT NULL,
+    CONSTRAINT uq_notification_delivery UNIQUE (event_id, recipient_id),
+    CONSTRAINT fk_notifications_event FOREIGN KEY (event_id) REFERENCES notification_events(event_id),
+    CONSTRAINT fk_notifications_recipient FOREIGN KEY (recipient_id) REFERENCES users(user_id),
+    CONSTRAINT fk_notifications_sender FOREIGN KEY (sender_id) REFERENCES users(user_id) ON DELETE SET NULL,
+    INDEX ix_notification_recipient_read (recipient_id, is_archived, is_read),
+    INDEX ix_notification_recipient_date (recipient_id, is_archived, created_at),
+    INDEX ix_notification_category (category),
+    INDEX ix_notification_type (notification_type),
+    INDEX ix_notification_group (group_id)
+);
+
+CREATE TABLE notification_preferences (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id VARCHAR(36) NOT NULL,
+    category VARCHAR(50) NOT NULL,
+    in_app_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    email_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    reminder_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP(6) NOT NULL,
+    updated_at TIMESTAMP(6) NOT NULL,
+    CONSTRAINT uq_notification_preference UNIQUE (user_id, category),
+    CONSTRAINT fk_notification_preferences_user FOREIGN KEY (user_id) REFERENCES users(user_id)
+);

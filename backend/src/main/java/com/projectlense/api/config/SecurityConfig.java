@@ -35,6 +35,8 @@ public class SecurityConfig {
                 }))
                 .authorizeHttpRequests(auth->auth.requestMatchers("/", "/api/auth/login", "/api/auth/register", "/api/auth/admin-login", "/api/auth/faculty-requests").permitAll()
                         .requestMatchers("/api/admin/faculty-requests/**").hasRole("ADMIN")
+                        .requestMatchers("/api/admin/announcements", "/api/admin/announcements/**").hasRole("ADMIN")
+                        .requestMatchers("/api/notifications", "/api/notifications/**").hasAnyRole("ADMIN", "FACULTY", "STUDENT")
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/admin/student-allocations/**", "/api/admin/groups/**").hasRole("ADMIN")
                         .requestMatchers("/api/student/my-allocation").hasRole("STUDENT")

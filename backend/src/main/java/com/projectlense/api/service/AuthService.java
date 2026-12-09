@@ -2,6 +2,8 @@ package com.projectlense.api.service;
 
 import com.projectlense.api.entity.AuthSessionEntity;
 import com.projectlense.api.entity.UserEntity;
+import com.projectlense.api.notification.NotificationService;
+import com.projectlense.api.notification.NotificationType;
 import com.projectlense.api.repository.AuthSessionRepository;
 import com.projectlense.api.repository.UserRepository;
 import org.springframework.http.HttpStatus;
@@ -24,20 +26,25 @@ import org.springframework.beans.factory.annotation.Value;
 public class AuthService {
  private final UserRepository users; private final AuthSessionRepository sessions; private final PasswordEncoder passwords; private final StudentGroupApprovalService groupApprovals;
  private final String configuredAdminToken;
+ private final NotificationService notifications;
  private final SecureRandom random = new SecureRandom();
  public AuthService(UserRepository users, AuthSessionRepository sessions, PasswordEncoder passwords, StudentGroupApprovalService groupApprovals,
-                    @Value("${projectlense.admin-token:}") String configuredAdminToken){this.users=users;this.sessions=sessions;this.passwords=passwords;this.groupApprovals=groupApprovals;this.configuredAdminToken=configuredAdminToken;}
+                    @Value("${projectlense.admin-token:}") String configuredAdminToken, NotificationService notifications){this.users=users;this.sessions=sessions;this.passwords=passwords;this.groupApprovals=groupApprovals;this.configuredAdminToken=configuredAdminToken;this.notifications=notifications;}
  @Transactional public Map<String,Object> register(String name,String email,String password,String department,String rollNumber,String academicYear){
   String normalized=email.trim().toLowerCase();
   if(users.findByEmail(normalized).isPresent()) throw new ResponseStatusException(HttpStatus.CONFLICT,"Email is already registered");
   UserEntity user=users.save(new UserEntity(UUID.randomUUID().toString(),name.trim(),normalized,passwords.encode(password),"student",department==null?null:department.trim()));
   groupApprovals.requestForNewStudent(user,rollNumber,academicYear);
+  notifications.admins(NotificationType.STUDENT_REGISTERED, user.getId(), "Student registered",
+          "A student account was linked to an official group allocation.", "/users");
   return sessionResponse(user);
  }
  @Transactional public Map<String,Object> createFaculty(String name,String email,String password,String department){
   String normalized=email.trim().toLowerCase();
   if(users.findByEmail(normalized).isPresent()) throw new ResponseStatusException(HttpStatus.CONFLICT,"Email is already registered");
   UserEntity user=users.save(new UserEntity(UUID.randomUUID().toString(),name.trim(),normalized,passwords.encode(password),"faculty",department==null?null:department.trim()));
+  notifications.admins(NotificationType.FACULTY_APPROVED, null, "Faculty account created",
+          "A faculty account was created in the administration portal.", "/users");
   return userJson(user);
  }
  @Transactional public Map<String,Object> adminLogin(String token){

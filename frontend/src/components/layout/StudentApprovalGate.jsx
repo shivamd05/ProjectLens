@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../../contexts/AuthContext'
+import { useNotifications } from '../../contexts/NotificationContext'
 import { fetchStudentApprovalStatus } from '../../services/api'
 import Logo from '../Logo'
 
 export default function StudentApprovalGate({ children }) {
-  const { logout } = useAuth()
+  const { user, logout } = useAuth()
+  const { setApprovedStudentId } = useNotifications()
+  const userId = user?.id
   const [approval, setApproval] = useState(null)
   const [error, setError] = useState('')
 
@@ -13,15 +16,23 @@ export default function StudentApprovalGate({ children }) {
     const check = async () => {
       try {
         const result = await fetchStudentApprovalStatus()
-        if (active) { setApproval(result); setError('') }
+        if (active) {
+          setApproval(result)
+          setError('')
+          setApprovedStudentId(result.status === 'APPROVED' ? userId : null)
+        }
       } catch (e) {
-        if (active) { setApproval(null); setError(e.message) }
+        if (active) {
+          setApproval(null)
+          setError(e.message)
+          setApprovedStudentId(null)
+        }
       }
     }
     check()
     const timer = window.setInterval(check, 15000)
     return () => { active = false; window.clearInterval(timer) }
-  }, [])
+  }, [userId, setApprovedStudentId])
 
   if (approval?.status === 'APPROVED') return children
   const status = approval?.status

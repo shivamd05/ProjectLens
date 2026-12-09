@@ -3,6 +3,8 @@ package com.projectlense.api.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.projectlense.api.dto.ProjectWorkflowDtos;
 import com.projectlense.api.entity.*;
+import com.projectlense.api.notification.NotificationService;
+import com.projectlense.api.notification.NotificationType;
 import com.projectlense.api.repository.*;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -28,15 +30,18 @@ public class ProjectReviewService {
     private final UserRepository users;
     private final AiEvaluationPersistenceService evaluations;
     private final ObjectMapper mapper;
+    private final NotificationService notifications;
+    private final ProjectSubmissionRepository submissions;
 
     public ProjectReviewService(ProjectReviewRepository reviews, ProjectReviewStageRepository stages,
             ProjectReviewCriterionRepository criteria, ProjectReviewCriterionMarkRepository marks,
             ProjectReviewMarksHistoryRepository history, StudentGroupAllocationRepository allocations,
             ProjectAccessService access, UserRepository users, AiEvaluationPersistenceService evaluations,
-            ObjectMapper mapper) {
+            ObjectMapper mapper, NotificationService notifications, ProjectSubmissionRepository submissions) {
         this.reviews = reviews; this.stages = stages; this.criteria = criteria; this.marks = marks;
         this.history = history; this.allocations = allocations; this.access = access;
         this.users = users; this.evaluations = evaluations; this.mapper = mapper;
+        this.notifications = notifications; this.submissions = submissions;
     }
 
     @Transactional(readOnly = true)
@@ -80,6 +85,7 @@ public class ProjectReviewService {
         try {
             reviews.saveAndFlush(review);
             saveMarks(review, input, Map.of());
+            notifyReviewChange(project, review, null, null, false, null, user);
             return view(project, stage, review, roster(project), user);
         } catch (DataIntegrityViolationException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A review already exists for this project and stage");
@@ -111,6 +117,7 @@ public class ProjectReviewService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a reason for updating marks");
         BigDecimal oldTotal = review.getMarksObtained();
         String oldStatus = review.getEvaluationStatus();
+        String oldFeedback = review.getFeedback();
         applyFields(review, project, request, input, user);
         if (request.reviewDate() != null) review.setReviewDate(request.reviewDate());
         reviews.saveAndFlush(review);
@@ -129,7 +136,51 @@ public class ProjectReviewService {
                         oldTotal, input.total(), user, request.updateReason());
         }
         if (changed || !Objects.equals(oldStatus, input.status())) evaluations.invalidateForReviewChange(projectId);
+        notifyReviewChange(project, review, oldStatus, oldTotal, changed, oldFeedback, user);
         return view(project, review.getStage(), review, roster(project), user);
+    }
+
+    private void notifyReviewChange(ProjectEntity project, ProjectReviewEntity review, String oldStatus,
+            BigDecimal oldTotal, boolean marksChanged, String oldFeedback, UserEntity actor) {
+        String reviewName = review.getStage().getName();
+        String group = "Group " + project.getGroupNumber();
+        if (!"COMPLETED".equals(review.getEvaluationStatus())) {
+            notifications.project(NotificationType.REVIEW_DRAFT_SAVED, project.getId(), actor.getId(),
+                    "Review draft saved", reviewName + " was saved as a draft for " + group + ".", false, true, false);
+            return;
+        }
+        BigDecimal maximum = review.getStage().getMaxMarks();
+        String actualScore = score(review.getMarksObtained(), maximum);
+        if (!"COMPLETED".equals(oldStatus)) {
+            notifications.project(NotificationType.REVIEW_MARKS_PUBLISHED, project.getId(), actor.getId(),
+                    reviewName + " marks published", group + " received " + actualScore + " in " + reviewName + ".",
+                    true, true, false);
+            if (requiredStagesComplete(project.getId())) {
+                notifications.project(NotificationType.ALL_REVIEWS_COMPLETED, project.getId(), actor.getId(),
+                        "All project reviews completed", group + " has completed all required project reviews.",
+                        true, true, false);
+                if (submissions.existsByProject_Id(project.getId())) {
+                    notifications.project(NotificationType.AI_ELIGIBLE, project.getId(), actor.getId(),
+                            "Ready for AI evaluation", group + " has completed the required reviews and uploaded a final submission.",
+                            true, true, false);
+                }
+            }
+        } else if (marksChanged) {
+            String change = oldTotal.compareTo(review.getMarksObtained()) == 0
+                    ? " The total is " + actualScore + "."
+                    : " The total changed from " + score(oldTotal, maximum) + " to " + actualScore + ".";
+            notifications.project(NotificationType.REVIEW_MARKS_UPDATED, project.getId(), actor.getId(),
+                    reviewName + " marks updated", group + "’s " + reviewName + " marks were updated." + change,
+                    true, true, true);
+        }
+        if (review.getFeedback() != null && !Objects.equals(oldFeedback, review.getFeedback())) {
+            notifications.project(NotificationType.REVIEW_FEEDBACK, project.getId(), actor.getId(),
+                    "New review feedback", reviewName + " feedback is available for " + group + ".", true, false, false);
+        }
+    }
+
+    private static String score(BigDecimal awarded, BigDecimal maximum) {
+        return awarded.stripTrailingZeros().toPlainString() + "/" + maximum.stripTrailingZeros().toPlainString();
     }
 
     @Transactional(readOnly = true)

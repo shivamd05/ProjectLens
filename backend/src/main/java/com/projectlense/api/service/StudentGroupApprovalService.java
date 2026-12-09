@@ -3,6 +3,8 @@ package com.projectlense.api.service;
 import com.projectlense.api.entity.StudentGroupAllocationEntity;
 import com.projectlense.api.entity.StudentGroupApprovalEntity;
 import com.projectlense.api.entity.UserEntity;
+import com.projectlense.api.notification.NotificationService;
+import com.projectlense.api.notification.NotificationType;
 import com.projectlense.api.repository.StudentGroupAllocationRepository;
 import com.projectlense.api.repository.StudentGroupApprovalRepository;
 import com.projectlense.api.repository.UserRepository;
@@ -22,9 +24,12 @@ public class StudentGroupApprovalService {
     private final StudentGroupAllocationRepository allocations;
     private final StudentGroupApprovalRepository approvals;
     private final UserRepository users;
+    private final NotificationService notifications;
 
-    public StudentGroupApprovalService(StudentGroupAllocationRepository allocations, StudentGroupApprovalRepository approvals, UserRepository users) {
+    public StudentGroupApprovalService(StudentGroupAllocationRepository allocations, StudentGroupApprovalRepository approvals,
+            UserRepository users, NotificationService notifications) {
         this.allocations = allocations; this.approvals = approvals; this.users = users;
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -42,6 +47,11 @@ public class StudentGroupApprovalService {
         allocation.setStudentUser(student);
         allocations.save(allocation);
         approvals.save(new StudentGroupApprovalEntity(allocation, student));
+        notifyPending(allocation);
+        notifications.users(NotificationType.GROUP_ASSIGNED, List.of(student.getId()), null,
+                "Project group assigned", "You have been assigned to Group " + allocation.getGroupNumber() + ".", "/dashboard");
+        notifications.users(NotificationType.GUIDE_ASSIGNED, List.of(student.getId()), null,
+                "Project guide assigned", allocation.getFacultyGuideName() + " has been assigned as your project guide.", "/dashboard");
     }
 
     @Transactional
@@ -50,6 +60,7 @@ public class StudentGroupApprovalService {
         if (!linkGuide(allocation)) return;
         allocations.save(allocation);
         approvals.save(new StudentGroupApprovalEntity(allocation, allocation.getStudentUser()));
+        notifyPending(allocation);
     }
 
     @Bean
@@ -95,7 +106,15 @@ public class StudentGroupApprovalService {
         if (!"PENDING".equals(approval.getStatus()))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This request has already been decided");
         approval.decide(decision);
-        return view(approvals.save(approval));
+        StudentGroupApprovalEntity saved = approvals.save(approval);
+        boolean approved = "APPROVED".equals(decision);
+        notifications.users(approved ? NotificationType.GROUP_MEMBERSHIP_APPROVED : NotificationType.GROUP_MEMBERSHIP_REJECTED,
+                List.of(approval.getStudent().getId()), faculty.getId(),
+                approved ? "Group membership approved" : "Group membership rejected",
+                "Your request to join Group " + allocation.getGroupNumber() + " was "
+                        + (approved ? "approved." : "rejected. Contact your assigned guide for help."),
+                approved ? "/dashboard" : null);
+        return view(saved);
     }
 
     @Transactional(readOnly = true)
@@ -106,6 +125,13 @@ public class StudentGroupApprovalService {
     @Transactional
     public void resetForGuideChange(StudentGroupAllocationEntity allocation) {
         if (allocation.getId() != null) approvals.findByAllocation_Id(allocation.getId()).ifPresent(StudentGroupApprovalEntity::reset);
+    }
+
+    private void notifyPending(StudentGroupAllocationEntity allocation) {
+        String guideId = allocation.getFacultyGuide().getId();
+        notifications.users(NotificationType.GROUP_APPROVAL_REQUESTED, List.of(guideId), allocation.getStudentUser().getId(),
+                "Group membership awaiting approval",
+                "A student in Group " + allocation.getGroupNumber() + " is waiting for your approval.", "/student-approvals");
     }
 
     private Map<String, Object> view(StudentGroupApprovalEntity approval) {

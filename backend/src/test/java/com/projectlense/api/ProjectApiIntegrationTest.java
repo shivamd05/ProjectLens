@@ -7,6 +7,7 @@ import com.projectlense.api.entity.UserEntity;
 import com.projectlense.api.entity.AuthSessionEntity;
 import com.projectlense.api.entity.StudentGroupAllocationEntity;
 import com.projectlense.api.entity.StudentGroupApprovalEntity;
+import com.projectlense.api.notification.NotificationEventProcessor;
 import com.projectlense.api.repository.AuthSessionRepository;
 import com.projectlense.api.repository.EvaluationRubricRepository;
 import com.projectlense.api.repository.RubricCriterionRepository;
@@ -77,6 +78,47 @@ class ProjectApiIntegrationTest {
     @Autowired AuthSessionRepository sessions;
     @Autowired EvaluationRubricRepository rubricRepository;
     @Autowired RubricCriterionRepository criterionRepository;
+    @Autowired NotificationEventProcessor notificationProcessor;
+    @Autowired com.projectlense.api.notification.NotificationService notificationService;
+
+    @Test
+    void notificationInboxIsPrivateAndRetainsReadAndArchiveState() throws Exception {
+        String route = "/api/notifications";
+        String key = "test-" + UUID.randomUUID();
+        var type = com.projectlense.api.notification.NotificationType.ANNOUNCEMENT;
+        var category = com.projectlense.api.notification.NotificationCategory.ANNOUNCEMENT;
+        var priority = com.projectlense.api.notification.NotificationPriority.NORMAL;
+        String title = "Private announcement " + key;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            notificationService.users(key, type, List.of(faculty.getId()), admin.getId(), title,
+                    "A notification for the assigned guide.", null, priority, category, null);
+        }
+        notificationProcessor.processPending();
+        mvc.perform(get(route)).andExpect(status().isUnauthorized());
+        String list = mvc.perform(get(route).with(as(faculty)).param("query", key).param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements", is(1)))
+                .andReturn().getResponse().getContentAsString();
+        long id = mapper.readTree(list).path("content").get(0).path("id").asLong();
+        mvc.perform(get(route + "/" + id).with(as(admin))).andExpect(status().isNotFound());
+        mvc.perform(patch(route + "/" + id + "/archive").with(as(otherFaculty))).andExpect(status().isNotFound());
+        mvc.perform(get(route + "/unread-count").with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.count", is(1)));
+        mvc.perform(patch(route + "/read-all").with(as(faculty))).andExpect(status().isNoContent());
+        mvc.perform(get(route + "/" + id).with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.read", is(true)));
+        mvc.perform(patch(route + "/" + id + "/unread").with(as(faculty))).andExpect(status().isOk());
+        mvc.perform(patch(route + "/" + id + "/archive").with(as(faculty))).andExpect(status().isOk());
+        mvc.perform(get(route + "/unread-count").with(as(faculty))).andExpect(jsonPath("$.count", is(0)));
+        mvc.perform(get(route).with(as(faculty)).param("status", "ARCHIVED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].archived", is(true)));
+        mvc.perform(patch(route + "/" + id + "/restore").with(as(faculty))).andExpect(status().isOk());
+        mvc.perform(get(route + "/unread-count").with(as(faculty))).andExpect(jsonPath("$.count", is(1)));
+        mvc.perform(get(route + "/stream")).andExpect(status().isUnauthorized());
+        var stream = mvc.perform(get(route + "/stream").with(as(faculty)))
+                .andExpect(request().asyncStarted()).andReturn();
+        org.junit.jupiter.api.Assertions.assertTrue(stream.getResponse().getContentAsString().contains("event:notifications"));
+        stream.getRequest().getAsyncContext().complete();
+    }
     @MockitoBean EvaluationService evaluator;
 
     private UserEntity student;
@@ -84,6 +126,70 @@ class ProjectApiIntegrationTest {
     private UserEntity otherFaculty;
     private UserEntity admin;
     private static final java.util.concurrent.atomic.AtomicInteger TEST_ROLL = new java.util.concurrent.atomic.AtomicInteger(100);
+
+    @Autowired com.projectlense.api.notification.AnnouncementService announcementScheduler;
+
+    @Test
+    void groupAnnouncementsStayPrivateUntilPublishedAndDoNotSendTwice() throws Exception {
+        var allocation = allocations.findByStudentUser_Id(student.getId()).getFirst();
+        allocation.setGroupNumber(9301);
+        allocations.save(allocation);
+        String title = "Notice " + UUID.randomUUID();
+        Map<String, Object> draft = new java.util.LinkedHashMap<>(Map.of(
+                "title", title, "message", "Bring the signed review checklist.",
+                "category", "ANNOUNCEMENT", "priority", "HIGH", "audience", "GROUP",
+                "academicYear", "2025-2026", "division", "C", "groupNumber", 9301));
+        String payload = mapper.writeValueAsString(draft);
+        mvc.perform(post("/api/admin/announcements").with(as(faculty))
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/admin/announcements/accounts").queryParam("query", student.getEmail()).with(as(admin)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id", is(student.getId())));
+        String body = mvc.perform(post("/api/admin/announcements").with(as(admin))
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status", is("DRAFT")))
+                .andReturn().getResponse().getContentAsString();
+        long id = mapper.readTree(body).path("id").asLong();
+        notificationProcessor.processPending();
+        assertAnnouncementCount(student, title, 0);
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(post("/api/admin/announcements/{id}/publish", id).with(as(admin)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("PUBLISHED")))
+                    .andExpect(jsonPath("$.recipientCount", is(2)));
+            notificationProcessor.processPending();
+        }
+        assertAnnouncementCount(student, title, 1);
+        assertAnnouncementCount(faculty, title, 1);
+        assertAnnouncementCount(otherFaculty, title, 0);
+
+        String expiredTitle = "Expired notice " + UUID.randomUUID();
+        draft.put("title", expiredTitle);
+        draft.put("publishAt", java.time.Instant.now().plusSeconds(3600).toString());
+        draft.put("expiresAt", java.time.Instant.now().plusSeconds(7200).toString());
+        body = mvc.perform(post("/api/admin/announcements").with(as(admin))
+                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(draft)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long scheduledId = mapper.readTree(body).path("id").asLong();
+        mvc.perform(post("/api/admin/announcements/{id}/publish", scheduledId).with(as(admin)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("SCHEDULED")));
+        notificationProcessor.processPending();
+        assertAnnouncementCount(student, expiredTitle, 0);
+        jdbc.update("update notification_announcements set publish_at = ?, expires_at = ? where id = ?",
+                java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(7200)),
+                java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(3600)), scheduledId);
+        announcementScheduler.publishDue();
+        org.junit.jupiter.api.Assertions.assertEquals("EXPIRED", jdbc.queryForObject(
+                "select status from notification_announcements where id = ?", String.class, scheduledId));
+        notificationProcessor.processPending();
+        assertAnnouncementCount(student, expiredTitle, 0);
+    }
+
+    private void assertAnnouncementCount(UserEntity recipient, String title, int count) throws Exception {
+        mvc.perform(get("/api/notifications").queryParam("category", "ANNOUNCEMENT")
+                        .queryParam("query", title).with(as(recipient)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements", is(count)));
+    }
 
     @BeforeEach
     void prepareUsersAndSeedRubrics() {
@@ -329,6 +435,15 @@ class ProjectApiIntegrationTest {
         String id = createProject("PDF workflow " + UUID.randomUUID());
         upload(id, new MockMultipartFile("file", "sample.pdf", "application/pdf", samplePdf()))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.submissionType", is("PDF")));
+        notificationProcessor.processPending();
+        mvc.perform(get("/api/notifications").param("category", "PROJECT_TITLE").with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].type", is("PROJECT_TITLE_SUBMITTED")))
+                .andExpect(jsonPath("$.content[0].actionUrl", is("/faculty/projects/" + id)));
+        for (UserEntity recipient : List.of(student, faculty)) {
+            mvc.perform(get("/api/notifications").param("category", "PROJECT_SUBMISSION").with(as(recipient)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].type", is("SUBMISSION_UPLOADED")))
+                    .andExpect(jsonPath("$.content[0].message", org.hamcrest.Matchers.containsString("PDF report")));
+        }
         mvc.perform(get("/api/projects/" + id + "/submissions").with(as(student)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].submissionType", is("PDF")));
 
@@ -368,6 +483,11 @@ class ProjectApiIntegrationTest {
                 .andExpect(jsonPath("$.finalMarks", is(69.33)))
                 .andReturn().getResponse().getContentAsString();
         int evaluationId = mapper.readTree(evaluationResponse).path("evaluationId").asInt();
+        notificationProcessor.processPending();
+        mvc.perform(get("/api/notifications").param("category", "AI_EVALUATION").with(as(student)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].type", is("AI_COMPLETED")))
+                .andExpect(jsonPath("$.content[0].message", org.hamcrest.Matchers.endsWith("is complete and awaits faculty approval.")))
+                .andExpect(jsonPath("$.content[0].totalMarks").doesNotExist());
         mvc.perform(get("/api/projects").with(as(faculty)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.id == '" + id + "')].ai_evaluation.overall_score").value(org.hamcrest.Matchers.hasItem(88.0)));
@@ -402,6 +522,11 @@ class ProjectApiIntegrationTest {
         mvc.perform(post("/api/evaluations/" + evaluationId + "/approve").with(as(faculty))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"feedback\":\"Approved after review\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("APPROVED")));
+        notificationProcessor.processPending();
+        for (UserEntity recipient : List.of(student, faculty, admin)) {
+            mvc.perform(get("/api/notifications").param("category", "FINAL_RESULT").with(as(recipient)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].type", is("FINAL_RESULT_PUBLISHED")));
+        }
         mvc.perform(put("/api/evaluations/" + evaluationId + "/scores").with(as(faculty))
                 .contentType(MediaType.APPLICATION_JSON).content(scoreEdit)).andExpect(status().isConflict());
         mvc.perform(get("/api/projects/" + id + "/evaluation").with(as(student)))
@@ -465,6 +590,13 @@ class ProjectApiIntegrationTest {
         mvc.perform(put("/api/projects/" + id + "/reviews/" + recordId).with(as(otherFaculty))
                 .contentType(MediaType.APPLICATION_JSON).content(reviewPayload(first, 2)))
                 .andExpect(status().isForbidden());
+        notificationProcessor.processPending();
+        for (UserEntity recipient : List.of(student, member, otherFaculty)) {
+            mvc.perform(get("/api/notifications").param("category", "REVIEW_MARKS").with(as(recipient)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements", is(0)));
+        }
+        mvc.perform(get("/api/notifications").param("category", "REVIEW_MARKS").with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].type", is("REVIEW_DRAFT_SAVED")));
         var completed = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(reviewPayload(first, 2));
         completed.put("updateReason", "Final review confirmed");
         mvc.perform(put("/api/projects/" + id + "/reviews/" + recordId).with(as(faculty))
@@ -474,6 +606,19 @@ class ProjectApiIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].marksObtained", is(10.0)));
         mvc.perform(get("/api/projects/" + id + "/reviews").with(as(member)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].marksObtained", is(10.0)));
+        notificationProcessor.processPending();
+        String firstRecipientNotice = mvc.perform(get("/api/notifications").param("category", "REVIEW_MARKS").with(as(student)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].type", is("REVIEW_MARKS_PUBLISHED")))
+                .andExpect(jsonPath("$.content[0].message", org.hamcrest.Matchers.containsString("10/15")))
+                .andReturn().getResponse().getContentAsString();
+        long noticeId = mapper.readTree(firstRecipientNotice).path("content").get(0).path("id").asLong();
+        mvc.perform(patch("/api/notifications/" + noticeId + "/read").with(as(student)))
+                .andExpect(status().is2xxSuccessful());
+        mvc.perform(get("/api/notifications").param("category", "REVIEW_MARKS").param("status", "UNREAD").with(as(student)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements", is(0)));
+        mvc.perform(get("/api/notifications").param("category", "REVIEW_MARKS").param("status", "UNREAD").with(as(member)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].type", is("REVIEW_MARKS_PUBLISHED")))
+                .andExpect(jsonPath("$.content[0].read", is(false)));
         var updated = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(reviewPayload(first, 2));
         ((com.fasterxml.jackson.databind.node.ObjectNode) updated.path("criterionMarks").get(0)).put("awardedMarks", 3);
         updated.put("updateReason", "Additional supporting evidence");
@@ -483,6 +628,12 @@ class ProjectApiIntegrationTest {
         mvc.perform(get("/api/projects/" + id + "/reviews/" + recordId + "/history").with(as(faculty)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].oldMarks", is(2.0)))
                 .andExpect(jsonPath("$[0].newMarks", is(3.0)));
+        notificationProcessor.processPending();
+        for (UserEntity recipient : List.of(student, member, admin)) {
+            mvc.perform(get("/api/notifications").param("category", "REVIEW_MARKS").with(as(recipient)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].type", is("REVIEW_MARKS_UPDATED")))
+                    .andExpect(jsonPath("$.content[0].message", org.hamcrest.Matchers.containsString("10/15 to 11/15")));
+        }
         byte[] pdf = mvc.perform(get("/api/projects/" + id + "/reviews/" + recordId + "/sheet").with(as(faculty)))
                 .andExpect(status().isOk()).andExpect(content().contentType(MediaType.APPLICATION_PDF))
                 .andReturn().getResponse().getContentAsByteArray();
@@ -527,6 +678,10 @@ class ProjectApiIntegrationTest {
         String id = createProject("ZIP workflow " + UUID.randomUUID());
         upload(id, new MockMultipartFile("file", "project.zip", "application/zip", sampleZip()))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.submissionType", is("ZIP")));
+        notificationProcessor.processPending();
+        mvc.perform(get("/api/notifications").param("category", "PROJECT_SUBMISSION").with(as(faculty)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].type", is("SUBMISSION_UPLOADED")))
+                .andExpect(jsonPath("$.content[0].message", org.hamcrest.Matchers.containsString("ZIP archive")));
         JsonNode stages = mapper.readTree(mvc.perform(get("/api/projects/" + id + "/reviews").with(as(faculty)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         for (JsonNode stage : stages) {
@@ -539,6 +694,13 @@ class ProjectApiIntegrationTest {
                 .when(evaluator).evaluateRubricPrompt(anyString());
         mvc.perform(post("/api/projects/" + id + "/evaluate").with(as(faculty)))
                 .andExpect(status().isBadGateway()).andExpect(jsonPath("$.detail", org.hamcrest.Matchers.containsString("valid rubric evaluation")));
+        notificationProcessor.processPending();
+        for (UserEntity recipient : List.of(student, faculty, admin)) {
+            mvc.perform(get("/api/notifications").param("category", "ERROR").with(as(recipient)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].type", is("AI_FAILED")))
+                    .andExpect(jsonPath("$.content[0].message",
+                            org.hamcrest.Matchers.endsWith("could not be completed. The assigned guide can retry it.")));
+        }
 
         mockValidLlm(SubmissionType.ZIP, 91);
         mvc.perform(post("/api/projects/" + id + "/evaluate").with(as(faculty)))
@@ -606,6 +768,11 @@ class ProjectApiIntegrationTest {
                         .param("title", "Invalid format " + UUID.randomUUID()).param("description", "Test")
                         .param("academic_year", "2026-27").param("faculty_guide", faculty.getId()))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").exists());
+        notificationProcessor.processPending();
+        for (UserEntity recipient : List.of(student, faculty)) {
+            mvc.perform(get("/api/notifications").param("category", "PROJECT_TITLE").with(as(recipient)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements", is(0)));
+        }
         mvc.perform(multipart("/api/projects/upload").with(as(student)))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.detail").isArray());
         mvc.perform(multipart("/api/projects/upload")

@@ -4,6 +4,8 @@ import com.projectlense.api.dto.ProjectWorkflowDtos;
 import com.projectlense.api.entity.ProjectEntity;
 import com.projectlense.api.entity.StudentGroupAllocationEntity;
 import com.projectlense.api.entity.UserEntity;
+import com.projectlense.api.notification.NotificationService;
+import com.projectlense.api.notification.NotificationType;
 import com.projectlense.api.repository.ProjectDataRepository;
 import com.projectlense.api.repository.ProjectJsonRepository;
 import com.projectlense.api.repository.UserRepository;
@@ -27,14 +29,17 @@ public class ProjectLifecycleService {
     private final UserRepository users;
     private final StudentGroupAllocationRepository allocations;
     private final StudentGroupApprovalService groupApprovals;
+    private final NotificationService notifications;
 
     public ProjectLifecycleService(ProjectJsonRepository projects, ProjectDataRepository projectData, UserRepository users,
-                                   StudentGroupAllocationRepository allocations, StudentGroupApprovalService groupApprovals) {
+                                   StudentGroupAllocationRepository allocations, StudentGroupApprovalService groupApprovals,
+                                   NotificationService notifications) {
         this.projects = projects;
         this.projectData = projectData;
         this.users = users;
         this.allocations = allocations;
         this.groupApprovals = groupApprovals;
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -74,7 +79,10 @@ public class ProjectLifecycleService {
         record.put("group_number", String.valueOf(latest.getGroupNumber()));
         record.put("division", latest.getDivision()); record.put("roll_number", latest.getRollNumber());
         record.put("status", "pending_reviews"); record.put("submitted_at", Instant.now().toString());
-        return projects.insert(record);
+        Map<String, Object> saved = projects.insert(record);
+        notifications.project(NotificationType.PROJECT_TITLE_SUBMITTED, id, owner.getId(), "Project title submitted",
+                "Group " + latest.getGroupNumber() + " submitted the project title “" + title + "”.", true, true, false);
+        return saved;
     }
 
     @Transactional(readOnly = true)

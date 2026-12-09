@@ -2,6 +2,8 @@ package com.projectlense.api.service;
 
 import com.projectlense.api.dto.RubricDtos;
 import com.projectlense.api.entity.*;
+import com.projectlense.api.notification.NotificationService;
+import com.projectlense.api.notification.NotificationType;
 import com.projectlense.api.repository.AiEvaluationRepository;
 import com.projectlense.api.repository.EvaluationRubricRepository;
 import org.springframework.http.HttpStatus;
@@ -16,10 +18,12 @@ import java.util.*;
 public class RubricService {
     private final EvaluationRubricRepository rubrics;
     private final AiEvaluationRepository evaluations;
+    private final NotificationService notifications;
 
-    public RubricService(EvaluationRubricRepository rubrics, AiEvaluationRepository evaluations) {
+    public RubricService(EvaluationRubricRepository rubrics, AiEvaluationRepository evaluations, NotificationService notifications) {
         this.rubrics = rubrics;
         this.evaluations = evaluations;
+        this.notifications = notifications;
     }
 
     @Transactional(readOnly = true)
@@ -49,7 +53,10 @@ public class RubricService {
         rubric.setActive(request.active() == null || request.active());
         replaceCriteria(rubric, request.criteria());
         if (rubric.isActive()) deactivateOtherActive(rubric.getSubmissionType(), null);
-        return toMap(rubrics.saveAndFlush(rubric));
+        EvaluationRubricEntity saved = rubrics.saveAndFlush(rubric);
+        notifications.admins(NotificationType.RUBRIC_CREATED, null, "Evaluation rubric created",
+                "Rubric “" + saved.getName() + "” version " + saved.getVersion() + " was created.", "/rubrics");
+        return toMap(saved);
     }
 
     @Transactional
@@ -75,7 +82,10 @@ public class RubricService {
         }
         if (request.active() != null) rubric.setActive(request.active());
         if (rubric.isActive()) deactivateOtherActive(rubric.getSubmissionType(), rubric.getId());
-        return toMap(rubrics.saveAndFlush(rubric));
+        EvaluationRubricEntity saved = rubrics.saveAndFlush(rubric);
+        notifications.admins(NotificationType.RUBRIC_UPDATED, null, "Evaluation rubric updated",
+                "Rubric “" + saved.getName() + "” version " + saved.getVersion() + " was updated.", "/rubrics");
+        return toMap(saved);
     }
 
     @Transactional(readOnly = true)

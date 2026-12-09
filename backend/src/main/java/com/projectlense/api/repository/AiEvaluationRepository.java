@@ -13,4 +13,5 @@ public interface AiEvaluationRepository extends JpaRepository<AiEvaluationEntity
     Optional<AiEvaluationEntity> findByIdAndProject_Id(Integer id, String projectId);
     List<AiEvaluationEntity> findByRubric_IdAndStatusIn(Integer rubricId, List<com.projectlense.api.entity.EvaluationStatus> statuses);
     boolean existsByRubric_IdAndStatusIn(Integer rubricId, List<com.projectlense.api.entity.EvaluationStatus> statuses);
+    boolean existsByProject_IdAndStatus(String projectId, com.projectlense.api.entity.EvaluationStatus status);
 }
